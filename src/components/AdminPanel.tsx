@@ -515,8 +515,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   async function crearCliente() {
     const { nombre, tarifa, direccion } = campoC;
     const tarifaNum = Number(tarifa);
-    if (!nombre.trim() || !tarifa || isNaN(tarifaNum) || tarifaNum <= 0) {
-      setErrorCliente("Completa el nombre y una tarifa por hora válida");
+    if (!nombre.trim() || !tarifa || isNaN(tarifaNum) || tarifaNum <= 0 || !direccion.trim()) {
+      setErrorCliente("Completa el nombre, dirección y una tarifa válida");
       return;
     }
     const nombreTrim = nombre.trim();
@@ -614,10 +614,15 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     setErrorClienteEdit(null);
 
     const nombreNuevo = clienteAEditar.nombre.trim();
+    const direccionNueva = clienteAEditar.direccion.trim();
     const tarifaNum = Number(clienteAEditar.tarifa);
 
     if (!nombreNuevo) {
       setErrorClienteEdit("El nombre del cliente no puede estar vacío");
+      return;
+    }
+    if (!direccionNueva) {
+      setErrorClienteEdit("La dirección del cliente no puede estar vacía");
       return;
     }
     if (isNaN(tarifaNum) || tarifaNum <= 0) {
