@@ -4,8 +4,8 @@
  */
 export async function comprimirImagen(
   origen: string | File,
-  maxDimension: number = 640,
-  calidad: number = 0.6
+  maxDimension: number = 480,
+  calidad: number = 0.5
 ): Promise<string> {
   return new Promise((resolve) => {
     // Si no es un entorno con window/Image, retornar string si existe
@@ -66,14 +66,20 @@ export async function comprimirImagen(
     if (typeof origen === "string") {
       img.src = origen;
     } else {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        img.src = e.target?.result as string;
+      const url = URL.createObjectURL(origen);
+      
+      // We overwrite onload to also revoke the object URL
+      const originalOnload = img.onload;
+      img.onload = (e) => {
+        if (originalOnload) originalOnload.bind(img)(e);
+        URL.revokeObjectURL(url);
       };
-      reader.onerror = () => {
+
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
         resolve("");
       };
-      reader.readAsDataURL(origen);
+      img.src = url;
     }
   });
 }

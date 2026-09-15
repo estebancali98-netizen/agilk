@@ -227,16 +227,15 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const comprimida = await comprimirImagen(file, 640, 0.6);
-      setFotoPuntoTemp(comprimida);
-      setErrorFotoPunto("");
-    } catch {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setFotoPuntoTemp(reader.result as string);
+      const comprimida = await comprimirImagen(file, 480, 0.5);
+      if (comprimida) {
+        setFotoPuntoTemp(comprimida);
         setErrorFotoPunto("");
-      };
-      reader.readAsDataURL(file);
+      } else {
+        setErrorFotoPunto("Error al procesar la foto. Intenta tomarla de nuevo o baja la resolución de tu cámara.");
+      }
+    } catch {
+      setErrorFotoPunto("Error en memoria al comprimir la foto. Intenta cerrar otras apps o bajar la resolución.");
     }
   }
 
@@ -312,14 +311,14 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const comprimida = await comprimirImagen(file, 640, 0.6);
-      setFoto(comprimida);
+      const comprimida = await comprimirImagen(file, 480, 0.5);
+      if (comprimida) {
+        setFoto(comprimida);
+      } else {
+        alert("No se pudo procesar la foto de entrega. Intenta nuevamente.");
+      }
     } catch {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setFoto(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      alert("Error en memoria al procesar la foto. Intenta cerrar apps.");
     }
   }
 
@@ -327,14 +326,14 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const comprimida = await comprimirImagen(file, 640, 0.6);
-      setFotoDatafono(comprimida);
+      const comprimida = await comprimirImagen(file, 480, 0.5);
+      if (comprimida) {
+        setFotoDatafono(comprimida);
+      } else {
+        alert("No se pudo procesar la foto del comprobante. Intenta nuevamente.");
+      }
     } catch {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setFotoDatafono(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+      alert("Error en memoria al procesar la foto. Intenta cerrar apps.");
     }
   }
 
