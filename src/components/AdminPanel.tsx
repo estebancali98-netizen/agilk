@@ -53,6 +53,7 @@ import {
 import { AdminDashboardCharts } from "./AdminDashboardCharts";
 import { ModalReportePDF } from "./ModalReportePDF";
 import { AdminEntregasCalendario } from "./AdminEntregasCalendario";
+import { AdminActividadMonitoreo } from "./AdminActividadMonitoreo";
 import {
   AdminNotificacionesModal,
   NotificacionToastBanner,
@@ -123,7 +124,7 @@ interface MensajeroItem extends UserProfile {
 }
 
 export function AdminPanel({ onLogout }: AdminPanelProps) {
-  const [tab, setTab] = useState<"dashboard" | "calendario" | "usuarios" | "clientes" | "pagos" | "ubicaciones">("dashboard");
+  const [tab, setTab] = useState<"dashboard" | "calendario" | "usuarios" | "clientes" | "pagos" | "ubicaciones" | "actividad">("dashboard");
   const [modoAncho, setModoAncho] = useState(true);
   const [dashboardData, setDashboardData] = useState<DashboardMetricsData | null>(null);
   const [cargandoDashboard, setCargandoDashboard] = useState(false);
@@ -877,6 +878,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
             ["clientes", "Clientes", Building2],
             ["pagos", "Pagos por Usuario", Wallet],
             ["ubicaciones", "Mapa GPS", MapPin],
+            ["actividad", "Monitoreo de Actividad", Activity],
           ].map(([key, label, IconComponent]: any) => {
             const isSelected = tab === key;
             return (
@@ -2571,6 +2573,13 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
               </div>
             )}
           </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* PESTAÑA: ACTIVIDAD / MONITOREO */}
+        {/* ======================================================== */}
+        {tab === "actividad" && (
+          <AdminActividadMonitoreo />
         )}
 
         {/* ======================================================== */}
