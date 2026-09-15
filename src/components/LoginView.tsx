@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Shield, Bike, UserPlus, CheckCircle2, X } from "lucide-react";
+import { Shield, UserPlus, CheckCircle2, X } from "lucide-react";
 import { UserRole } from "../types";
 import {
   Logo,
@@ -31,6 +31,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
 
   // Modal / Sección para Crear Administrador
   const [mostrarCrearAdmin, setMostrarCrearAdmin] = useState(false);
+  const [adminCodigoSeguridad, setAdminCodigoSeguridad] = useState("");
   const [adminUser, setAdminUser] = useState("");
   const [adminPass, setAdminPass] = useState("");
   const [adminPassConfirm, setAdminPassConfirm] = useState("");
@@ -41,6 +42,13 @@ export function LoginView({ onSuccess }: LoginViewProps) {
   async function handleCrearAdmin() {
     setErrorCrearAdmin("");
     setExitoCrearAdmin("");
+
+    const codigoAutorizacion = adminCodigoSeguridad.trim();
+    if (codigoAutorizacion !== "657584") {
+      setErrorCrearAdmin("Código de autorización incorrecto. Debes ingresar el código 657584.");
+      return;
+    }
+
     const u = adminUser.trim().toLowerCase();
     if (!u) {
       setErrorCrearAdmin("Ingresa un nombre de usuario para el administrador");
@@ -149,12 +157,6 @@ export function LoginView({ onSuccess }: LoginViewProps) {
       setCargando(false);
     }
   }
-
-  const fillAndSubmit = (u: string, p: string) => {
-    setUsuarioInput(u);
-    setPasswordInput(p);
-    entrar(u, p);
-  };
 
   return (
     <div style={shellStyle} id="login-screen">
@@ -290,6 +292,10 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               id="btn-open-crear-admin"
               type="button"
               onClick={() => {
+                setAdminCodigoSeguridad("");
+                setAdminUser("");
+                setAdminPass("");
+                setAdminPassConfirm("");
                 setErrorCrearAdmin("");
                 setExitoCrearAdmin("");
                 setMostrarCrearAdmin(true);
@@ -312,116 +318,6 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               <UserPlus size={14} />
               ¿Crear o configurar nuevo usuario Administrador?
             </button>
-          </div>
-
-          {/* Tarjeta destacada de Credenciales de Administrador Permanentes */}
-          <div
-            id="admin-permanent-credentials-card"
-            style={{
-              marginTop: 6,
-              padding: "12px 14px",
-              background: "#F0F5FF",
-              borderRadius: 10,
-              border: "1.5px solid #C7D9FB",
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Shield size={15} color={TOKENS.blue} />
-                <span style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 12.5, fontWeight: 700, color: TOKENS.blueDeep }}>
-                  Credenciales de Administrador
-                </span>
-              </div>
-              <span style={{ fontSize: 10, background: "#DBEAFE", color: TOKENS.blueDeep, padding: "2px 6px", borderRadius: 4, fontWeight: 600 }}>
-                Siempre activo
-              </span>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: TOKENS.ink, marginBottom: 8, background: "#fff", padding: "6px 10px", borderRadius: 6, border: "1px solid #E2E8F0" }}>
-              <div>
-                <span style={{ color: TOKENS.muted, fontSize: 11 }}>Usuario: </span>
-                <strong style={{ fontFamily: "monospace", color: TOKENS.blueDeep }}>admin</strong>
-              </div>
-              <div>
-                <span style={{ color: TOKENS.muted, fontSize: 11 }}>Clave: </span>
-                <strong style={{ fontFamily: "monospace", color: TOKENS.blueDeep }}>admin123</strong>
-              </div>
-            </div>
-
-            <button
-              id="btn-login-direct-admin"
-              type="button"
-              onClick={() => fillAndSubmit("admin", "admin123")}
-              style={{
-                width: "100%",
-                padding: "8px 12px",
-                borderRadius: 8,
-                background: TOKENS.blue,
-                color: "#fff",
-                border: "none",
-                fontWeight: 600,
-                fontSize: 12,
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
-              }}
-            >
-              <Shield size={14} />
-              Ingresar como Administrador
-            </button>
-          </div>
-
-          {/* Accesos rápidos de prueba */}
-          <div
-            id="quick-demo-accounts"
-            style={{
-              marginTop: 4,
-              paddingTop: 10,
-              borderTop: `1px dashed ${TOKENS.line}`,
-            }}
-          >
-            <div
-              style={{
-                fontFamily: "'Inter', sans-serif",
-                fontSize: 11,
-                fontWeight: 600,
-                color: TOKENS.muted,
-                textTransform: "uppercase",
-                letterSpacing: "0.05em",
-                marginBottom: 8,
-                textAlign: "center",
-              }}
-            >
-              Acceso rápido para Mensajero
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                id="demo-mensajero-btn"
-                type="button"
-                onClick={() => fillAndSubmit("carlos", "123456")}
-                style={{
-                  flex: 1,
-                  fontFamily: "'Inter', sans-serif",
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  padding: "8px 8px",
-                  borderRadius: 8,
-                  border: `1px solid ${TOKENS.line}`,
-                  background: "#F8FAFC",
-                  color: TOKENS.blueDeep,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                }}
-              >
-                <Bike size={14} color={TOKENS.blue} />
-                Mensajero (carlos / 123456)
-              </button>
-            </div>
           </div>
         </div>
 
@@ -511,6 +407,39 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                 >
                   <div>
                     <label
+                      htmlFor="admin-codigo-seguridad"
+                      style={{
+                        fontFamily: "'Inter', sans-serif",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: TOKENS.ink,
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 4,
+                      }}
+                    >
+                      <span>Código de Autorización</span>
+                      <span style={{ fontSize: 11, color: TOKENS.red, fontWeight: 700 }}>* Requerido</span>
+                    </label>
+                    <input
+                      id="admin-codigo-seguridad"
+                      type="password"
+                      inputMode="numeric"
+                      value={adminCodigoSeguridad}
+                      onChange={(e) => setAdminCodigoSeguridad(e.target.value)}
+                      placeholder="Ingresa el código (6 dígitos)"
+                      style={{
+                        ...inputStyle,
+                        letterSpacing: "0.12em",
+                        fontWeight: 700,
+                      }}
+                      autoFocus
+                    />
+                  </div>
+
+                  <div>
+                    <label
                       htmlFor="admin-new-username"
                       style={{
                         fontFamily: "'Inter', sans-serif",
@@ -529,7 +458,6 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                       onChange={(e) => setAdminUser(e.target.value)}
                       placeholder="Ej. admin o tu_nombre"
                       style={inputStyle}
-                      autoFocus
                     />
                   </div>
 
