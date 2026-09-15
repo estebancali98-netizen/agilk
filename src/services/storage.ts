@@ -15,6 +15,9 @@ import {
   ClienteInfo,
   NotificacionItem,
   ConfiguracionNotificaciones,
+  ConfiguracionFotos,
+  CONFIG_FOTOS_DEFAULT,
+  Pedido,
   NovedadItem,
   TipoNovedad,
   TurnoActivoState,
@@ -923,10 +926,272 @@ export async function inicializarDatosDemo(): Promise<void> {
           },
         ]);
       }
+
+      // Ejecutar autolimpieza semanal de fotos si corresponde
+      try {
+        const configFotos = await leerConfiguracionFotos();
+        if (configFotos.autoLimpiezaSemanal) {
+          const diaMs = 24 * 60 * 60 * 1000;
+          const ultima = configFotos.ultimaLimpiezaTs || 0;
+          // Si no se ha limpiado en las últimas 24 horas, ejecutar revisión
+          if (Date.now() - ultima > diaMs) {
+            await purgarFotografiasAntiguas(configFotos.diasRetencion || 7);
+          }
+        }
+      } catch (err) {
+        console.warn("Aviso en verificación de autolimpieza de fotos:", err);
+      }
   } catch (e) {
     console.error("Error inicializando datos demo:", e);
   }
 }
+
+// --------------------------------------------------------
+// GESTIÓN Y LIMPIEZA DE ALMACENAMIENTO DE FOTOGRAFÍAS
+// --------------------------------------------------------
+export async function leerConfiguracionFotos(): Promise<ConfiguracionFotos> {
+  try {
+    const cfg = await leerObjeto<ConfiguracionFotos>("agilk-config-fotos");
+    if (cfg && typeof cfg.autoLimpiezaSemanal === "boolean") {
+      return {
+        autoLimpiezaSemanal: cfg.autoLimpiezaSemanal,
+        diasRetencion: typeof cfg.diasRetencion === "number" ? cfg.diasRetencion : CONFIG_FOTOS_DEFAULT.diasRetencion,
+        exigirFotoTurno: typeof cfg.exigirFotoTurno === "boolean" ? cfg.exigirFotoTurno : CONFIG_FOTOS_DEFAULT.exigirFotoTurno,
+        ultimaLimpiezaTs: cfg.ultimaLimpiezaTs,
+      };
+    }
+  } catch (err) {
+    console.warn("Error leyendo configuración de fotos:", err);
+  }
+  return CONFIG_FOTOS_DEFAULT;
+}
+
+export async function guardarConfiguracionFotos(cfg: ConfiguracionFotos): Promise<boolean> {
+  return guardarObjeto("agilk-config-fotos", cfg);
+}
+
+/**
+ * Purga de fotografías antiguas (por defecto > 7 días / semanal)
+ * Conserva el 100% de los datos históricos de turnos, horas, métricas, tarifas, rutas y notas,
+ * eliminando únicamente los strings pesados de fotografías para ahorrar almacenamiento en Firestore y LocalStorage.
+ */
+export async function purgarFotografiasAntiguas(diasRetencion = 7): Promise<{
+  turnosLimpiados: number;
+  entregasLimpiadas: number;
+  pedidosLimpiados: number;
+  totalFotosEliminadas: number;
+}> {
+  const limiteTs = Date.now() - diasRetencion * 24 * 60 * 60 * 1000;
+  let turnosLimpiados = 0;
+  let entregasLimpiadas = 0;
+  let pedidosLimpiados = 0;
+
+  try {
+    const mensajeros = await leerLista<string>("agilk-mensajeros");
+
+    for (const m of mensajeros) {
+      // 1. Limpieza de fotos en turnos cerrados
+      const turnos = await leerLista<TurnoRegistro>(`agilk-turnos:${m}`);
+      let modTurnos = false;
+      const turnosActualizados = turnos.map((t) => {
+        if (t.fotoPunto && t.inicio && t.inicio < limiteTs) {
+          modTurnos = true;
+          turnosLimpiados++;
+          return { ...t, fotoPunto: null };
+        }
+        return t;
+      });
+      if (modTurnos) {
+        await guardarLista(`agilk-turnos:${m}`, turnosActualizados);
+      }
+
+      // 2. Limpieza de fotos en entregas históricas
+      const entregas = await leerLista<EntregaRegistro>(`agilk-entregas:${m}`);
+      let modEntregas = false;
+      const entregasActualizadas = entregas.map((e) => {
+        const fechaTs = e.fecha ? new Date(e.fecha).getTime() : 0;
+        if (e.foto && fechaTs > 0 && fechaTs < limiteTs) {
+          modEntregas = true;
+          entregasLimpiadas++;
+          return { ...e, foto: null };
+        }
+        return e;
+      });
+      if (modEntregas) {
+        await guardarLista(`agilk-entregas:${m}`, entregasActualizadas);
+      }
+
+      // 3. Limpieza de fotos en pedidos locales
+      const pedidos = await leerLista<Pedido>(`agilk-pedidos-locales:${m}`);
+      let modPedidos = false;
+      const pedidosActualizados = pedidos.map((p) => {
+        if (p.foto && p.salidaTs && p.salidaTs < limiteTs) {
+          modPedidos = true;
+          pedidosLimpiados++;
+          return { ...p, foto: null };
+        }
+        return p;
+      });
+      if (modPedidos) {
+        await guardarLista(`agilk-pedidos-locales:${m}`, pedidosActualizados);
+      }
+    }
+
+    // Actualizar timestamp de última limpieza
+    const config = await leerConfiguracionFotos();
+    await guardarConfiguracionFotos({
+      ...config,
+      ultimaLimpiezaTs: Date.now(),
+    });
+
+  } catch (err) {
+    console.error("Error en purgarFotografiasAntiguas:", err);
+  }
+
+  return {
+    turnosLimpiados,
+    entregasLimpiadas,
+    pedidosLimpiados,
+    totalFotosEliminadas: turnosLimpiados + entregasLimpiadas + pedidosLimpiados,
+  };
+}
+
+/**
+ * Purga total inmediata de todas las fotos históricas para liberar espacio
+ */
+export async function purgarTodasLasFotografias(): Promise<{
+  turnosLimpiados: number;
+  entregasLimpiadas: number;
+  pedidosLimpiados: number;
+  totalFotosEliminadas: number;
+}> {
+  let turnosLimpiados = 0;
+  let entregasLimpiadas = 0;
+  let pedidosLimpiados = 0;
+
+  try {
+    const mensajeros = await leerLista<string>("agilk-mensajeros");
+
+    for (const m of mensajeros) {
+      const turnos = await leerLista<TurnoRegistro>(`agilk-turnos:${m}`);
+      let modTurnos = false;
+      const turnosActualizados = turnos.map((t) => {
+        if (t.fotoPunto) {
+          modTurnos = true;
+          turnosLimpiados++;
+          return { ...t, fotoPunto: null };
+        }
+        return t;
+      });
+      if (modTurnos) {
+        await guardarLista(`agilk-turnos:${m}`, turnosActualizados);
+      }
+
+      const entregas = await leerLista<EntregaRegistro>(`agilk-entregas:${m}`);
+      let modEntregas = false;
+      const entregasActualizadas = entregas.map((e) => {
+        if (e.foto) {
+          modEntregas = true;
+          entregasLimpiadas++;
+          return { ...e, foto: null };
+        }
+        return e;
+      });
+      if (modEntregas) {
+        await guardarLista(`agilk-entregas:${m}`, entregasActualizadas);
+      }
+
+      const pedidos = await leerLista<Pedido>(`agilk-pedidos-locales:${m}`);
+      let modPedidos = false;
+      const pedidosActualizados = pedidos.map((p) => {
+        if (p.foto) {
+          modPedidos = true;
+          pedidosLimpiados++;
+          return { ...p, foto: null };
+        }
+        return p;
+      });
+      if (modPedidos) {
+        await guardarLista(`agilk-pedidos-locales:${m}`, pedidosActualizados);
+      }
+    }
+
+    const config = await leerConfiguracionFotos();
+    await guardarConfiguracionFotos({
+      ...config,
+      ultimaLimpiezaTs: Date.now(),
+    });
+  } catch (err) {
+    console.error("Error en purgarTodasLasFotografias:", err);
+  }
+
+  return {
+    turnosLimpiados,
+    entregasLimpiadas,
+    pedidosLimpiados,
+    totalFotosEliminadas: turnosLimpiados + entregasLimpiadas + pedidosLimpiados,
+  };
+}
+
+/**
+ * Obtener estadísticas de uso de almacenamiento de fotos
+ */
+export async function obtenerEstadisticasAlmacenamientoFotos(): Promise<{
+  totalFotos: number;
+  fotosTurnos: number;
+  fotosEntregas: number;
+  fotosPedidos: number;
+  tamanoAproxKb: number;
+}> {
+  let fotosTurnos = 0;
+  let fotosEntregas = 0;
+  let fotosPedidos = 0;
+  let totalCaracteres = 0;
+
+  try {
+    const mensajeros = await leerLista<string>("agilk-mensajeros");
+
+    for (const m of mensajeros) {
+      const turnos = await leerLista<TurnoRegistro>(`agilk-turnos:${m}`);
+      for (const t of turnos) {
+        if (t.fotoPunto) {
+          fotosTurnos++;
+          totalCaracteres += t.fotoPunto.length;
+        }
+      }
+
+      const entregas = await leerLista<EntregaRegistro>(`agilk-entregas:${m}`);
+      for (const e of entregas) {
+        if (e.foto) {
+          fotosEntregas++;
+          totalCaracteres += e.foto.length;
+        }
+      }
+
+      const pedidos = await leerLista<Pedido>(`agilk-pedidos-locales:${m}`);
+      for (const p of pedidos) {
+        if (p.foto) {
+          fotosPedidos++;
+          totalCaracteres += p.foto.length;
+        }
+      }
+    }
+  } catch (err) {
+    console.error("Error al calcular estadísticas de fotos:", err);
+  }
+
+  const totalFotos = fotosTurnos + fotosEntregas + fotosPedidos;
+  const tamanoAproxKb = Math.round(totalCaracteres / 1024);
+
+  return {
+    totalFotos,
+    fotosTurnos,
+    fotosEntregas,
+    fotosPedidos,
+    tamanoAproxKb,
+  };
+}
+
 
 // Obtener datos consolidados para el dashboard y gráficos de Recharts
 export async function obtenerDatosDashboard(): Promise<DashboardMetricsData> {

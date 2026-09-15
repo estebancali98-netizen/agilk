@@ -224,3 +224,17 @@ export interface ConfiguracionNotificaciones {
   notificarLimitesHoras: boolean;
 }
 
+export interface ConfiguracionFotos {
+  autoLimpiezaSemanal: boolean;
+  diasRetencion: number;
+  exigirFotoTurno: boolean;
+  ultimaLimpiezaTs?: number;
+}
+
+export const CONFIG_FOTOS_DEFAULT: ConfiguracionFotos = {
+  autoLimpiezaSemanal: true,
+  diasRetencion: 7,
+  exigirFotoTurno: false,
+};
+
+

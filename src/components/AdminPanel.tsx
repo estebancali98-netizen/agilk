@@ -36,6 +36,7 @@ import {
   BellRing,
   PackageCheck,
   ChevronRight,
+  HardDrive,
 } from "lucide-react";
 import {
   UserProfile,
@@ -57,6 +58,7 @@ import {
   AdminNotificacionesModal,
   NotificacionToastBanner,
 } from "./AdminNotificacionesModal";
+import { AdminFotosModal } from "./AdminFotosModal";
 import {
   Logo,
   Metric,
@@ -139,6 +141,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   const [notificaciones, setNotificaciones] = useState<NotificacionItem[]>([]);
   const [configuracionNotif, setConfiguracionNotif] = useState<ConfiguracionNotificaciones>(CONFIG_NOTIFICACIONES_DEFAULT);
   const [modalNotificacionesAbierto, setModalNotificacionesAbierto] = useState<boolean>(false);
+  const [modalFotosAbierto, setModalFotosAbierto] = useState<boolean>(false);
   const [toastNotificacion, setToastNotificacion] = useState<NotificacionItem | null>(null);
   const [ultimoIdNotificacion, setUltimoIdNotificacion] = useState<string | null>(null);
 
@@ -813,6 +816,17 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
               )}
             </button>
 
+            {/* Botón de Almacenamiento y Limpieza de Fotos */}
+            <button
+              type="button"
+              id="admin-fotos-btn"
+              onClick={() => setModalFotosAbierto(true)}
+              className="p-2 rounded-lg bg-[#F1F5F9] hover:bg-[#E2E8F0] text-slate-700 transition-colors flex items-center justify-center cursor-pointer border border-[#E2E8F0]"
+              title="Almacenamiento y Limpieza Semanal de Fotos"
+            >
+              <HardDrive size={18} className="text-blue-600" />
+            </button>
+
             <button
               id="admin-logout-btn"
               onClick={onLogout}
@@ -944,6 +958,17 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                       {notificacionesNoLeidasCount}
                     </span>
                   )}
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-fotos-almacenamiento-top"
+                  onClick={() => setModalFotosAbierto(true)}
+                  className="px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                  title="Gestión de almacenamiento y limpieza de fotos"
+                >
+                  <HardDrive size={15} className="text-amber-300" />
+                  <span>Limpieza de Fotos</span>
                 </button>
 
                 <button
@@ -3487,6 +3512,13 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
             setToastNotificacion(null);
             setModalNotificacionesAbierto(true);
           }}
+        />
+
+        {/* Modal de gestión de almacenamiento y limpieza semanal de fotos */}
+        <AdminFotosModal
+          abierto={modalFotosAbierto}
+          onCerrar={() => setModalFotosAbierto(false)}
+          onLimpiezaEjecutada={() => setTick((t) => t + 1)}
         />
       </div>
     </div>

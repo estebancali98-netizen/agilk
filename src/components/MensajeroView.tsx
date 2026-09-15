@@ -66,7 +66,9 @@ import {
   suscribirTurnoActivo,
   suscribirListaAppData,
   suscribirObjetoAppData,
+  leerConfiguracionFotos,
 } from "../services/storage";
+import { comprimirImagen } from "../utils/imageCompressor";
 import { calcularEstimacionEntrega, EstimacionRuta } from "../utils/geoUtils";
 
 interface MensajeroViewProps {
@@ -93,6 +95,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   const [fotoPuntoTemp, setFotoPuntoTemp] = useState<string | null>(null);
   const [errorFotoPunto, setErrorFotoPunto] = useState("");
   const [iniciandoTurno, setIniciandoTurno] = useState(false);
+  const [exigirFotoPunto, setExigirFotoPunto] = useState(false);
 
   const [clientesDisponibles, setClientesDisponibles] = useState<string[]>([]);
   const [cliente, setCliente] = useState("");
@@ -189,9 +192,13 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   }, [nombre]);
 
   async function abrirSelectorCliente() {
-    const clientesObj = await leerClientes();
+    const [clientesObj, configFotos] = await Promise.all([
+      leerClientes(),
+      leerConfiguracionFotos(),
+    ]);
     const lista = Object.keys(clientesObj).filter((k) => clientesObj[k]?.tarifaHora !== undefined);
     setClientesDisponibles(lista);
+    setExigirFotoPunto(configFotos.exigirFotoTurno || false);
     setPasoIniciarTurno("cliente");
     setClienteSeleccionadoTemp("");
     setFotoPuntoTemp(null);
@@ -206,15 +213,22 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     setPasoIniciarTurno("foto");
   }
 
-  function manejarFotoPunto(e: React.ChangeEvent<HTMLInputElement>) {
+  async function manejarFotoPunto(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setFotoPuntoTemp(reader.result as string);
+    try {
+      // Compresión ligera en canvas para evitar uso excesivo de espacio (~30KB)
+      const comprimida = await comprimirImagen(file, 640, 0.6);
+      setFotoPuntoTemp(comprimida);
       setErrorFotoPunto("");
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setFotoPuntoTemp(reader.result as string);
+        setErrorFotoPunto("");
+      };
+      reader.readAsDataURL(file);
+    }
   }
 
   async function confirmarInicioTurno() {
@@ -222,7 +236,8 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       setPasoIniciarTurno("cliente");
       return;
     }
-    if (!fotoPuntoTemp) {
+    const cfgFotos = await leerConfiguracionFotos();
+    if (cfgFotos.exigirFotoTurno && !fotoPuntoTemp) {
       setErrorFotoPunto("Es obligatorio tomar la fotografía del punto / sede para iniciar turno.");
       return;
     }
@@ -230,7 +245,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     setIniciandoTurno(true);
     const ts = Date.now();
     const clienteAsignado = clienteSeleccionadoTemp;
-    const fotoFinal = fotoPuntoTemp;
+    const fotoFinal = fotoPuntoTemp || null;
 
     setCliente(clienteAsignado);
     setTurnoInicioTs(ts);
@@ -277,14 +292,20 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     setReloadTick((t) => t + 1);
   }
 
-  function manejarFoto(e: React.ChangeEvent<HTMLInputElement>) {
+  async function manejarFoto(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setFoto(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    try {
+      // Compresión ligera en canvas para pedidos
+      const comprimida = await comprimirImagen(file, 640, 0.6);
+      setFoto(comprimida);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setFoto(reader.result as string);
+      };
+      reader.readAsDataURL(file);
+    }
   }
 
   async function crearPedido() {
@@ -671,13 +692,22 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                 </>
               ) : (
                 <>
-                  {/* Paso 2: Foto del punto obligatoria */}
+                  {/* Paso 2: Foto del punto */}
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 13, fontWeight: 700, color: TOKENS.ink }}>
                       Paso 2/2: Fotografía del Punto
                     </div>
-                    <span style={{ fontSize: 11, background: "#DBEAFE", color: TOKENS.blue, padding: "2px 8px", borderRadius: 12, fontWeight: 700 }}>
-                      📷 Foto requerida
+                    <span
+                      style={{
+                        fontSize: 11,
+                        background: exigirFotoPunto ? "#DBEAFE" : "#F3F4F6",
+                        color: exigirFotoPunto ? TOKENS.blue : TOKENS.muted,
+                        padding: "2px 8px",
+                        borderRadius: 12,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {exigirFotoPunto ? "📷 Foto requerida" : "📷 Foto opcional"}
                     </span>
                   </div>
 
@@ -686,7 +716,9 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                   </div>
 
                   <div style={{ fontSize: 11.5, color: TOKENS.ink, background: "#EFF6FF", padding: 10, borderRadius: 8, border: "1px solid #BFDBFE" }}>
-                    Por seguridad y control de turno, debes tomar una fotografía de la sede o punto de partida antes de iniciar.
+                    {exigirFotoPunto
+                      ? "Por seguridad y control de turno, debes tomar una fotografía de la sede o punto de partida antes de iniciar."
+                      : "Puedes adjuntar una foto del punto de partida para registro, o iniciar turno directamente."}
                   </div>
 
                   <input
@@ -714,6 +746,14 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                           <RotateCcw size={12} style={{ marginRight: 4 }} />
                           Repetir foto
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setFotoPuntoTemp(null)}
+                          style={{ ...dashedBtn, color: "#DC2626", borderColor: "#FECACA", fontSize: 11.5 }}
+                        >
+                          <X size={12} style={{ marginRight: 4 }} />
+                          Quitar
+                        </button>
                       </div>
                     </div>
                   ) : (
@@ -737,7 +777,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                         Tomar o Subir Fotografía del Punto
                       </span>
                       <span style={{ fontSize: 11, color: TOKENS.muted }}>
-                        Toca para abrir cámara o galería
+                        {exigirFotoPunto ? "Toca para abrir cámara o galería" : "Opcional • Toca para abrir cámara o galería"}
                       </span>
                     </button>
                   )}
@@ -761,17 +801,17 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                       id="confirmar-iniciar-turno-btn"
                       type="button"
                       onClick={confirmarInicioTurno}
-                      disabled={!fotoPuntoTemp || iniciandoTurno}
+                      disabled={(exigirFotoPunto && !fotoPuntoTemp) || iniciandoTurno}
                       style={{
                         ...primaryBtnSm,
                         flex: 1.5,
                         justifyContent: "center",
-                        opacity: !fotoPuntoTemp || iniciandoTurno ? 0.6 : 1,
-                        cursor: !fotoPuntoTemp || iniciandoTurno ? "not-allowed" : "pointer",
+                        opacity: (exigirFotoPunto && !fotoPuntoTemp) || iniciandoTurno ? 0.6 : 1,
+                        cursor: (exigirFotoPunto && !fotoPuntoTemp) || iniciandoTurno ? "not-allowed" : "pointer",
                       }}
                     >
                       <Check size={14} style={{ marginRight: 4 }} />
-                      {iniciandoTurno ? "Iniciando…" : "Confirmar e Iniciar"}
+                      {iniciandoTurno ? "Iniciando…" : fotoPuntoTemp ? "Confirmar e Iniciar" : "Iniciar Turno"}
                     </button>
                   </div>
                 </>
