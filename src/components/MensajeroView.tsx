@@ -406,20 +406,21 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       });
 
       // Actualizar pedido en memoria
-      setPedidos((prev) =>
-        prev.map((p) => {
-          if (p.id === pedidoNovedadActivo) {
-            const novedadesActuales = p.novedades || [];
-            return {
-              ...p,
-              observacion: novedadSeleccionada.label,
-              observacionTs: Date.now(),
-              novedades: [nuevaNov, ...novedadesActuales],
-            };
-          }
-          return p;
-        })
-      );
+      const nuevosPedidos = pedidos.map((p) => {
+        if (p.id === pedidoNovedadActivo) {
+          const novedadesActuales = p.novedades || [];
+          return {
+            ...p,
+            observacion: novedadSeleccionada.label,
+            observacionTs: Date.now(),
+            novedades: [nuevaNov, ...novedadesActuales],
+          };
+        }
+        return p;
+      });
+      
+      setPedidos(nuevosPedidos);
+      await guardarLista(`agilk-pedidos-locales:${nombre}`, nuevosPedidos);
 
       // Limpiar modal
       setPedidoNovedadActivo(null);
@@ -438,11 +439,12 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     if (!pedido) return;
     const duracionMin = Math.max(1, Math.round((finTs - pedido.salidaTs) / 60000));
 
-    setPedidos((prev) =>
-      prev.map((p) =>
-        p.id === id ? { ...p, estado: "entregado", entregaTs: finTs } : p
-      )
+    const nuevosPedidos = pedidos.map((p) =>
+      p.id === id ? { ...p, estado: "entregado" as const, entregaTs: finTs } : p
     );
+    
+    setPedidos(nuevosPedidos);
+    await guardarLista(`agilk-pedidos-locales:${nombre}`, nuevosPedidos);
 
     await agregarEntrega(nombre, {
       destino: pedido.destino,
