@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    // Clientes
+    match /clientes/{clienteId} {
+      allow read, write: if isValidId(clienteId);
+    }
+
+    // Turnos de mensajeros
+    match /turnos/{turnoId} {
+      allow read, write: if isValidId(turnoId);
+    }
+
+    // Entregas
+    match /entregas/{entregaId} {
+      allow read, write: if isValidId(entregaId);
+    }
+
+    // Ubicaciones GPS
+    match /ubicaciones/{usuario} {
+      allow read, write: if isValidId(usuario);
+    }
+
+    // Perfiles
+    match /perfiles/{usuario} {
+      allow read, write: if isValidId(usuario);
+    }
+
+    // Notificaciones
+    match /notificaciones/{notificacionId} {
+      allow read, write: if isValidId(notificacionId);
+    }
+
+    // Novedades e incidencias
+    match /novedades/{novedadId} {
+      allow read, write: if isValidId(novedadId);
+    }
+
+    // Configuraciones
+    match /configuracion/{docId} {
+      allow read, write: if isValidId(docId);
+    }
+
+    // Fallback default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

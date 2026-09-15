@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "Cliente": {
+      "title": "Cliente",
+      "description": "Información de empresas o clientes contratantes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador o nombre del cliente" },
+        "nombre": { "type": "string", "description": "Nombre comercial del cliente" },
+        "tarifaHora": { "type": "number", "description": "Valor por hora acordado" },
+        "color": { "type": "string", "description": "Color distintivo para la interfaz" },
+        "activo": { "type": "boolean", "description": "Estado activo/inactivo" },
+        "contacto": { "type": "string", "description": "Nombre o teléfono de contacto" },
+        "direccion": { "type": "string", "description": "Dirección física principal" },
+        "creadoTs": { "type": "number", "description": "Timestamp de creación" }
+      },
+      "required": ["nombre"]
+    },
+    "Turno": {
+      "title": "Turno",
+      "description": "Registro de turnos de mensajeros",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador único del turno" },
+        "usuario": { "type": "string", "description": "Usuario del mensajero" },
+        "cliente": { "type": "string", "description": "Cliente asignado en el turno" },
+        "inicio": { "type": "number", "description": "Timestamp de inicio de turno" },
+        "fin": { "type": "number", "description": "Timestamp de fin de turno" },
+        "duracionMin": { "type": "number", "description": "Duración en minutos" },
+        "fecha": { "type": "string", "description": "Fecha ISO o formato YYYY-MM-DD" },
+        "creadoTs": { "type": "number", "description": "Timestamp de guardado" }
+      },
+      "required": ["usuario", "cliente", "inicio", "duracionMin"]
+    },
+    "Entrega": {
+      "title": "Entrega",
+      "description": "Registro de entregas completadas",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador único de la entrega" },
+        "usuario": { "type": "string", "description": "Usuario del mensajero" },
+        "destino": { "type": "string", "description": "Dirección de destino de la entrega" },
+        "cliente": { "type": "string", "description": "Cliente o comercio origen" },
+        "metodoPago": { "type": "string", "description": "Método de pago (efectivo, datáfono, transferencia, contraentrega)" },
+        "duracionMin": { "type": "number", "description": "Tiempo invertido en minutos" },
+        "distanciaKm": { "type": "number", "description": "Distancia calculada en kilómetros" },
+        "tiempoEstimadoMin": { "type": "number", "description": "Tiempo estimado de llegada en minutos" },
+        "fecha": { "type": "string", "description": "Fecha ISO de la entrega" },
+        "foto": { "type": "string", "description": "Foto comprobante opcional" },
+        "nota": { "type": "string", "description": "Notas u observaciones" },
+        "creadoTs": { "type": "number", "description": "Timestamp de registro" }
+      },
+      "required": ["usuario", "destino", "metodoPago", "duracionMin", "fecha"]
+    },
+    "Ubicacion": {
+      "title": "Ubicacion",
+      "description": "Posición GPS en tiempo real de mensajero",
+      "type": "object",
+      "properties": {
+        "usuario": { "type": "string", "description": "Identificador de usuario" },
+        "lat": { "type": "number", "description": "Latitud GPS" },
+        "lng": { "type": "number", "description": "Longitud GPS" },
+        "ts": { "type": "number", "description": "Timestamp de la lectura GPS" },
+        "actualizado": { "type": "string", "description": "Fecha legible" }
+      },
+      "required": ["lat", "lng", "ts"]
+    },
+    "Perfil": {
+      "title": "Perfil",
+      "description": "Perfil y metadatos de usuario",
+      "type": "object",
+      "properties": {
+        "usuario": { "type": "string", "description": "Identificador de usuario" },
+        "nombre": { "type": "string", "description": "Nombre completo" },
+        "telefono": { "type": "string", "description": "Número telefónico" },
+        "rol": { "type": "string", "description": "Rol: admin o mensajero" },
+        "tarifaPersonalizada": { "type": "number", "description": "Tarifa especial si aplica" },
+        "creadoTs": { "type": "number", "description": "Timestamp de creación" }
+      },
+      "required": ["usuario"]
+    },
+    "Notificacion": {
+      "title": "Notificacion",
+      "description": "Avisos de entregas y alertas de límites de horas",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Identificador único de notificación" },
+        "tipo": { "type": "string", "description": "Tipo: entrega_completada, limite_horas o sistema" },
+        "titulo": { "type": "string", "description": "Título breve" },
+        "mensaje": { "type": "string", "description": "Cuerpo del mensaje" },
+        "prioridad": { "type": "string", "description": "Prioridad: alta, media, baja" },
+        "leida": { "type": "boolean", "description": "Estado de lectura" },
+        "fechaTs": { "type": "number", "description": "Timestamp de emisión" },
+        "mensajero": { "type": "string", "description": "Mensajero relacionado" },
+        "cliente": { "type": "string", "description": "Cliente relacionado" }
+      },
+      "required": ["tipo", "titulo", "mensaje", "fechaTs"]
+    },
+    "Novedad": {
+      "title": "Novedad",
+      "description": "Registro de incidencias operativas durante entregas",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "ID de la novedad" },
+        "usuario": { "type": "string", "description": "Mensajero que reporta" },
+        "tipo": { "type": "string", "description": "varado, esperando_cliente, cliente_no_responde, dejado_en_porteria, otra" },
+        "descripcion": { "type": "string", "description": "Texto detallado de la novedad" },
+        "destino": { "type": "string", "description": "Destino o pedido relacionado" },
+        "cliente": { "type": "string", "description": "Cliente origen del pedido" },
+        "fechaTs": { "type": "number", "description": "Timestamp de la novedad" },
+        "resuelto": { "type": "boolean", "description": "Si la incidencia ya fue resuelta" }
+      },
+      "required": ["usuario", "tipo", "descripcion", "fechaTs"]
+    },
+    "Configuracion": {
+      "title": "Configuracion",
+      "description": "Parámetros del sistema y tarifas globales",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "ID de configuración" },
+        "limiteHorasDiario": { "type": "number", "description": "Límite de jornada laboral diaria" },
+        "sonidoActivo": { "type": "boolean", "description": "Activar o silenciar campanilla" },
+        "notificarEntregas": { "type": "boolean", "description": "Emitir alerta con cada entrega" },
+        "notificarLimites": { "type": "boolean", "description": "Emitir alerta cuando se alcance límite" },
+        "tarifaBaseHora": { "type": "number", "description": "Tarifa por defecto por hora" },
+        "actualizadoTs": { "type": "number", "description": "Timestamp de última modificación" }
+      },
+      "required": ["actualizadoTs"]
+    }
+  },
+  "firestore": {
+    "/clientes/{clienteId}": {
+      "schema": "Cliente",
+      "description": "Empresas y clientes contratantes"
+    },
+    "/turnos/{turnoId}": {
+      "schema": "Turno",
+      "description": "Historial de turnos trabajados por los mensajeros"
+    },
+    "/entregas/{entregaId}": {
+      "schema": "Entrega",
+      "description": "Historial de despachos y entregas de mensajería"
+    },
+    "/ubicaciones/{usuario}": {
+      "schema": "Ubicacion",
+      "description": "Coordenadas GPS y estado en vivo"
+    },
+    "/perfiles/{usuario}": {
+      "schema": "Perfil",
+      "description": "Perfiles y ajustes de mensajeros y administradores"
+    },
+    "/notificaciones/{notificacionId}": {
+      "schema": "Notificacion",
+      "description": "Centro de notificaciones de entregas y horas"
+    },
+    "/novedades/{novedadId}": {
+      "schema": "Novedad",
+      "description": "Reporte de incidencias y novedades en vivo"
+    },
+    "/configuracion/{docId}": {
+      "schema": "Configuracion",
+      "description": "Configuraciones globales de AGILK"
+    }
+  }
+}

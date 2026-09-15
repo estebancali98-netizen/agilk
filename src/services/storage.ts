@@ -15,9 +15,41 @@ import {
   ClienteInfo,
   NotificacionItem,
   ConfiguracionNotificaciones,
+  NovedadItem,
+  TipoNovedad,
 } from "../types";
+import { db, auth } from "../firebase";
+import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
 
-// Adapter para reemplazar window.storage por localStorage estándar
+// Tipo de operaciones Firestore para trazabilidad
+export enum OperationType {
+  CREATE = "create",
+  UPDATE = "update",
+  DELETE = "delete",
+  LIST = "list",
+  GET = "get",
+  WRITE = "write",
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+    },
+    operationType,
+    path,
+  };
+  console.warn("Firestore Operation Notice:", JSON.stringify(errInfo));
+}
+
+// Helper para sanitizar claves Firestore (reemplazar caracteres no permitidos como / o .)
+function sanitizarDocId(id: string): string {
+  return id.replace(/[\/\\\.]/g, "_");
+}
+
+// Adapter para fallback y caché local inmediato
 export const storageAdapter = {
   get: async (key: string): Promise<{ value: string } | null> => {
     try {
@@ -48,7 +80,23 @@ export function hashSimple(str: string): string {
   return hash.toString(36);
 }
 
+// Lectura sincronizada con Firestore y caché local
 export async function leerLista<T = any>(clave: string): Promise<T[]> {
+  try {
+    const docId = sanitizarDocId(clave);
+    const docRef = doc(db, "app_data", docId);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const cloudData = snap.data();
+      const lista = (cloudData?.lista as T[]) || [];
+      await storageAdapter.set(clave, JSON.stringify(lista));
+      return lista;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `app_data/${clave}`);
+  }
+
+  // Fallback a almacenamiento local
   try {
     const r = await storageAdapter.get(clave);
     return r ? JSON.parse(r.value) : [];
@@ -57,16 +105,38 @@ export async function leerLista<T = any>(clave: string): Promise<T[]> {
   }
 }
 
+// Guardado simultáneo en Firestore y caché local
 export async function guardarLista<T = any>(clave: string, lista: T[]): Promise<boolean> {
+  // Guardar en local primero para reactividad instantánea
+  await storageAdapter.set(clave, JSON.stringify(lista));
+
   try {
-    const r = await storageAdapter.set(clave, JSON.stringify(lista));
-    return !!r;
-  } catch {
-    return false;
+    const docId = sanitizarDocId(clave);
+    const docRef = doc(db, "app_data", docId);
+    await setDoc(docRef, { lista, actualizadoTs: Date.now() }, { merge: true });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `app_data/${clave}`);
+    return true;
   }
 }
 
+// Lectura de objeto con Firestore
 export async function leerObjeto<T = Record<string, any>>(clave: string): Promise<T> {
+  try {
+    const docId = sanitizarDocId(clave);
+    const docRef = doc(db, "app_data", docId);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const cloudData = snap.data();
+      const obj = (cloudData?.data as T) || (cloudData as unknown as T);
+      await storageAdapter.set(clave, JSON.stringify(obj));
+      return obj;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `app_data/${clave}`);
+  }
+
   try {
     const r = await storageAdapter.get(clave);
     return r ? (JSON.parse(r.value) as T) : ({} as T);
@@ -75,24 +145,60 @@ export async function leerObjeto<T = Record<string, any>>(clave: string): Promis
   }
 }
 
+// Guardado de objeto en Firestore
 export async function guardarObjeto<T = Record<string, any>>(clave: string, obj: T): Promise<boolean> {
+  await storageAdapter.set(clave, JSON.stringify(obj));
+
   try {
-    const r = await storageAdapter.set(clave, JSON.stringify(obj));
-    return !!r;
-  } catch {
-    return false;
+    const docId = sanitizarDocId(clave);
+    const docRef = doc(db, "app_data", docId);
+    await setDoc(docRef, { data: obj, actualizadoTs: Date.now() }, { merge: true });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `app_data/${clave}`);
+    return true;
   }
 }
 
 export async function leerPerfil(usuario: string): Promise<UserProfile> {
+  try {
+    const docRef = doc(db, "perfiles", sanitizarDocId(usuario));
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const perfil = snap.data() as UserProfile;
+      await storageAdapter.set(`agilk-perfil:${usuario}`, JSON.stringify(perfil));
+      return perfil;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `perfiles/${usuario}`);
+  }
   return leerObjeto<UserProfile>(`agilk-perfil:${usuario}`);
 }
 
 export async function guardarPerfil(usuario: string, perfil: UserProfile): Promise<boolean> {
-  return guardarObjeto(`agilk-perfil:${usuario}`, perfil);
+  await guardarObjeto(`agilk-perfil:${usuario}`, perfil);
+  try {
+    const docRef = doc(db, "perfiles", sanitizarDocId(usuario));
+    await setDoc(docRef, { ...perfil, usuario, actualizadoTs: Date.now() }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `perfiles/${usuario}`);
+  }
+  return true;
 }
 
 export async function leerUbicacion(usuario: string): Promise<UbicacionCoords | null> {
+  try {
+    const docRef = doc(db, "ubicaciones", sanitizarDocId(usuario));
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const c = snap.data() as UbicacionCoords;
+      await storageAdapter.set(`agilk-ubicacion:${usuario}`, JSON.stringify(c));
+      return c;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `ubicaciones/${usuario}`);
+  }
+
   try {
     const r = await storageAdapter.get(`agilk-ubicacion:${usuario}`);
     return r ? JSON.parse(r.value) : null;
@@ -105,7 +211,14 @@ export async function guardarUbicacion(usuario: string, coords: UbicacionCoords)
   try {
     await storageAdapter.set(`agilk-ubicacion:${usuario}`, JSON.stringify(coords));
   } catch {
-    // best-effort
+    // best-effort local
+  }
+
+  try {
+    const docRef = doc(db, "ubicaciones", sanitizarDocId(usuario));
+    await setDoc(docRef, { ...coords, usuario, ts: coords.ts || Date.now() }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `ubicaciones/${usuario}`);
   }
 }
 
@@ -148,6 +261,67 @@ export async function leerClientes(): Promise<Record<string, Cliente>> {
 
 export async function guardarClientes(obj: Record<string, Cliente>): Promise<boolean> {
   return guardarObjeto("agilk-clientes", obj);
+}
+
+// --------------------------------------------------------
+// NOVEDADES E INCIDENCIAS DE RUTA (Varado, Esperando, etc.)
+// --------------------------------------------------------
+export async function registrarNovedad(
+  datos: Omit<NovedadItem, "id" | "fechaLegible">
+): Promise<NovedadItem> {
+  const ts = datos.timestamp || Date.now();
+  const id = `nov_${ts}_${Math.random().toString(36).slice(2, 7)}`;
+  const fechaLegible = new Date(ts).toLocaleTimeString("es-CO", {
+    hour: "2-digit",
+    minute: "2-digit",
+    day: "numeric",
+    month: "short",
+  });
+
+  const nuevaNovedad: NovedadItem = {
+    ...datos,
+    id,
+    fechaLegible,
+  };
+
+  const lista = await leerLista<NovedadItem>("agilk-novedades");
+  const actualizada = [nuevaNovedad, ...lista];
+  await guardarLista("agilk-novedades", actualizada);
+
+  // Notificar al admin si es una novedad importante
+  try {
+    const notificaciones = await leerNotificaciones();
+    const nuevaNotif: NotificacionItem = {
+      id: `notif_nov_${id}`,
+      tipo: "sistema" as any,
+      titulo: `Novedad de ruta: ${datos.label}`,
+      mensaje: `${datos.usuario} reportó "${datos.label}" ${datos.destino ? `en ${datos.destino}` : ""} (${datos.cliente || "Directo"})${datos.nota ? ` - Nota: ${datos.nota}` : ""}`,
+      usuario: datos.usuario,
+      nombreMensajero: datos.usuario,
+      cliente: datos.cliente,
+      destino: datos.destino,
+      fechaIso: new Date(ts).toISOString(),
+      leida: false,
+      prioridad: datos.tipo === "varado" ? "urgente" : "alerta",
+    };
+    await guardarNotificaciones([nuevaNotif, ...notificaciones]);
+    const config = await leerConfiguracionNotificaciones();
+    if (config.alertaSonora) {
+      reproducirSonidoNotificacion();
+    }
+  } catch (err) {
+    console.warn("Aviso al notificar novedad:", err);
+  }
+
+  return nuevaNovedad;
+}
+
+export async function leerNovedades(usuario?: string): Promise<NovedadItem[]> {
+  const lista = await leerLista<NovedadItem>("agilk-novedades");
+  if (usuario) {
+    return lista.filter((n) => n.usuario === usuario);
+  }
+  return lista;
 }
 
 export async function eliminarMensajero(usuario: string): Promise<boolean> {

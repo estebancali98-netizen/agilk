@@ -29,6 +29,32 @@ export interface EntregaRegistro {
   metodoPago: string;
   duracionMin: number;
   fecha: string;
+  distanciaKm?: number;
+  tiempoEstimadoMin?: number;
+  foto?: string | null;
+  nota?: string;
+  novedades?: NovedadItem[];
+}
+
+export type TipoNovedad =
+  | "varado"
+  | "esperando_cliente"
+  | "cliente_no_responde"
+  | "dejado_en_porteria"
+  | "direccion_incorrecta"
+  | "lluvia_fuerte"
+  | "otro";
+
+export interface NovedadItem {
+  id: string;
+  tipo: TipoNovedad;
+  label: string;
+  nota?: string;
+  timestamp: number;
+  fechaLegible: string;
+  usuario: string;
+  cliente?: string;
+  destino?: string;
 }
 
 export interface UbicacionCoords {
@@ -46,6 +72,9 @@ export interface Pedido {
   foto: string | null;
   observacion: string | null;
   observacionTs: number | null;
+  novedades?: NovedadItem[];
+  distanciaKm?: number;
+  tiempoEstimadoMin?: number;
   estado: "saliendo" | "entregado";
   salidaTs: number;
   entregaTs: number | null;
