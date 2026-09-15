@@ -1,0 +1,1005 @@
+import {
+  UserAccount,
+  UserProfile,
+  Cliente,
+  TurnoRegistro,
+  EntregaRegistro,
+  UbicacionCoords,
+  DashboardMetricsData,
+  EntregaDiaChartData,
+  HorasMensajeroChartData,
+  HorasClienteChartData,
+  RawTurnoItem,
+  RawEntregaItem,
+  MensajeroInfo,
+  ClienteInfo,
+  NotificacionItem,
+  ConfiguracionNotificaciones,
+} from "../types";
+
+// Adapter para reemplazar window.storage por localStorage estándar
+export const storageAdapter = {
+  get: async (key: string): Promise<{ value: string } | null> => {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return null;
+      const val = localStorage.getItem(key);
+      return val !== null ? { value: val } : null;
+    } catch {
+      return null;
+    }
+  },
+  set: async (key: string, val: string): Promise<boolean> => {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return false;
+      localStorage.setItem(key, val);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
+
+export function hashSimple(str: string): string {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return hash.toString(36);
+}
+
+export async function leerLista<T = any>(clave: string): Promise<T[]> {
+  try {
+    const r = await storageAdapter.get(clave);
+    return r ? JSON.parse(r.value) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function guardarLista<T = any>(clave: string, lista: T[]): Promise<boolean> {
+  try {
+    const r = await storageAdapter.set(clave, JSON.stringify(lista));
+    return !!r;
+  } catch {
+    return false;
+  }
+}
+
+export async function leerObjeto<T = Record<string, any>>(clave: string): Promise<T> {
+  try {
+    const r = await storageAdapter.get(clave);
+    return r ? (JSON.parse(r.value) as T) : ({} as T);
+  } catch {
+    return {} as T;
+  }
+}
+
+export async function guardarObjeto<T = Record<string, any>>(clave: string, obj: T): Promise<boolean> {
+  try {
+    const r = await storageAdapter.set(clave, JSON.stringify(obj));
+    return !!r;
+  } catch {
+    return false;
+  }
+}
+
+export async function leerPerfil(usuario: string): Promise<UserProfile> {
+  return leerObjeto<UserProfile>(`agilk-perfil:${usuario}`);
+}
+
+export async function guardarPerfil(usuario: string, perfil: UserProfile): Promise<boolean> {
+  return guardarObjeto(`agilk-perfil:${usuario}`, perfil);
+}
+
+export async function leerUbicacion(usuario: string): Promise<UbicacionCoords | null> {
+  try {
+    const r = await storageAdapter.get(`agilk-ubicacion:${usuario}`);
+    return r ? JSON.parse(r.value) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function guardarUbicacion(usuario: string, coords: UbicacionCoords): Promise<void> {
+  try {
+    await storageAdapter.set(`agilk-ubicacion:${usuario}`, JSON.stringify(coords));
+  } catch {
+    // best-effort
+  }
+}
+
+export async function registrarMensajero(usuario: string): Promise<boolean> {
+  const lista = await leerLista<string>("agilk-mensajeros");
+  if (!lista.includes(usuario)) {
+    lista.push(usuario);
+    return guardarLista("agilk-mensajeros", lista);
+  }
+  return true;
+}
+
+export async function agregarTurno(usuario: string, registro: TurnoRegistro): Promise<boolean> {
+  const turnos = await leerLista<TurnoRegistro>(`agilk-turnos:${usuario}`);
+  turnos.push(registro);
+  const guardado = await guardarLista(`agilk-turnos:${usuario}`, turnos);
+  try {
+    await verificarYNotificarLimitesHoras();
+  } catch (err) {
+    console.error("Error al verificar límites tras agregar turno:", err);
+  }
+  return guardado;
+}
+
+export async function agregarEntrega(usuario: string, registro: EntregaRegistro): Promise<boolean> {
+  const entregas = await leerLista<EntregaRegistro>(`agilk-entregas:${usuario}`);
+  entregas.push(registro);
+  const guardado = await guardarLista(`agilk-entregas:${usuario}`, entregas);
+  try {
+    await crearNotificacionEntrega(usuario, registro);
+  } catch (err) {
+    console.error("Error al crear notificación tras entrega:", err);
+  }
+  return guardado;
+}
+
+export async function leerClientes(): Promise<Record<string, Cliente>> {
+  return leerObjeto<Record<string, Cliente>>("agilk-clientes");
+}
+
+export async function guardarClientes(obj: Record<string, Cliente>): Promise<boolean> {
+  return guardarObjeto("agilk-clientes", obj);
+}
+
+export async function eliminarMensajero(usuario: string): Promise<boolean> {
+  try {
+    const lista = await leerLista<string>("agilk-mensajeros");
+    const nuevaLista = lista.filter((u) => u !== usuario);
+    await guardarLista("agilk-mensajeros", nuevaLista);
+
+    const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+    delete cuentas[usuario];
+    await guardarObjeto("agilk-cuentas", cuentas);
+
+    if (typeof window !== "undefined" && window.localStorage) {
+      localStorage.removeItem(`agilk-perfil:${usuario}`);
+      localStorage.removeItem(`agilk-ubicacion:${usuario}`);
+      localStorage.removeItem(`agilk-turnos:${usuario}`);
+      localStorage.removeItem(`agilk-entregas:${usuario}`);
+    }
+    return true;
+  } catch (err) {
+    console.error("Error eliminando mensajero:", err);
+    return false;
+  }
+}
+
+export async function eliminarCliente(nombreCliente: string): Promise<boolean> {
+  try {
+    const obj = await leerClientes();
+    delete obj[nombreCliente];
+    return guardarClientes(obj);
+  } catch (err) {
+    console.error("Error eliminando cliente:", err);
+    return false;
+  }
+}
+
+export async function modificarCliente(
+  nombreOriginal: string,
+  nuevoNombre: string,
+  nuevaTarifa: number
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const nomOrig = nombreOriginal.trim();
+    const nomNuevo = nuevoNombre.trim();
+    if (!nomNuevo) {
+      return { success: false, error: "El nombre del cliente no puede estar vacío" };
+    }
+    if (isNaN(nuevaTarifa) || nuevaTarifa <= 0) {
+      return { success: false, error: "La tarifa debe ser un número mayor a cero" };
+    }
+
+    const clientes = await leerClientes();
+
+    // Si cambió el nombre y el nuevo ya existe
+    if (nomNuevo.toLowerCase() !== nomOrig.toLowerCase() && clientes[nomNuevo]) {
+      return { success: false, error: `Ya existe un cliente registrado con el nombre "${nomNuevo}"` };
+    }
+
+    // Actualizar agilk-clientes
+    if (nomNuevo !== nomOrig) {
+      delete clientes[nomOrig];
+    }
+    clientes[nomNuevo] = { tarifaHora: nuevaTarifa };
+    await guardarClientes(clientes);
+
+    // Si el nombre cambió, migrar referencias en turnos y entregas de todos los mensajeros
+    if (nomNuevo !== nomOrig) {
+      const mensajeros = await leerLista<string>("agilk-mensajeros");
+      for (const m of mensajeros) {
+        // Actualizar turnos
+        const turnos = await leerLista<TurnoRegistro>(`agilk-turnos:${m}`);
+        let turnosModificados = false;
+        const turnosActualizados = turnos.map((t) => {
+          if (t.cliente === nomOrig) {
+            turnosModificados = true;
+            return { ...t, cliente: nomNuevo };
+          }
+          return t;
+        });
+        if (turnosModificados) {
+          await guardarLista(`agilk-turnos:${m}`, turnosActualizados);
+        }
+
+        // Actualizar entregas
+        const entregas = await leerLista<EntregaRegistro>(`agilk-entregas:${m}`);
+        let entregasModificadas = false;
+        const entregasActualizadas = entregas.map((e) => {
+          if (e.cliente === nomOrig) {
+            entregasModificadas = true;
+            return { ...e, cliente: nomNuevo };
+          }
+          return e;
+        });
+        if (entregasModificadas) {
+          await guardarLista(`agilk-entregas:${m}`, entregasActualizadas);
+        }
+      }
+    }
+
+    return { success: true };
+  } catch (err) {
+    console.error("Error modificando cliente:", err);
+    return { success: false, error: "Error al actualizar el cliente" };
+  }
+}
+
+export async function modificarMensajero(
+  usuario: string,
+  datos: {
+    nombres?: string;
+    apellidos?: string;
+    cedula?: string;
+    telefono?: string;
+    nuevoPassword?: string;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const u = usuario.trim();
+    if (!u) return { success: false, error: "Usuario inválido" };
+
+    // 1. Actualizar perfil
+    const perfilActual = await leerPerfil(u);
+    const nuevoPerfil: UserProfile = {
+      ...perfilActual,
+      nombres: datos.nombres !== undefined ? datos.nombres.trim() : perfilActual.nombres,
+      apellidos: datos.apellidos !== undefined ? datos.apellidos.trim() : perfilActual.apellidos,
+      cedula: datos.cedula !== undefined ? datos.cedula.trim() : perfilActual.cedula,
+      telefono: datos.telefono !== undefined ? datos.telefono.trim() : perfilActual.telefono,
+    };
+    await guardarPerfil(u, nuevoPerfil);
+
+    // 2. Si se especificó una nueva contraseña, actualizarla
+    if (datos.nuevoPassword && datos.nuevoPassword.trim()) {
+      const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+      if (cuentas[u]) {
+        cuentas[u].hash = hashSimple(datos.nuevoPassword.trim());
+        await guardarObjeto("agilk-cuentas", cuentas);
+      }
+    }
+
+    return { success: true };
+  } catch (err) {
+    console.error("Error modificando mensajero:", err);
+    return { success: false, error: "Error al actualizar datos del mensajero" };
+  }
+}
+
+export async function modificarAdmin(
+  usuario: string,
+  nuevoPassword: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const u = usuario.trim();
+    if (!u) return { success: false, error: "Usuario inválido" };
+    if (!nuevoPassword || !nuevoPassword.trim()) {
+      return { success: false, error: "La contraseña no puede estar vacía" };
+    }
+
+    const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+    if (!cuentas[u]) {
+      return { success: false, error: "La cuenta de administrador no existe" };
+    }
+    cuentas[u].hash = hashSimple(nuevoPassword.trim());
+    await guardarObjeto("agilk-cuentas", cuentas);
+
+    return { success: true };
+  } catch (err) {
+    console.error("Error modificando admin:", err);
+    return { success: false, error: "Error al actualizar contraseña del administrador" };
+  }
+}
+
+export async function crearCuentaAdmin(usuario: string, password: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const u = usuario.trim().toLowerCase();
+    if (!u || !password) {
+      return { success: false, error: "Usuario y contraseña requeridos" };
+    }
+    const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+    if (cuentas[u]) {
+      return { success: false, error: "Ese nombre de usuario ya existe" };
+    }
+    cuentas[u] = {
+      hash: hashSimple(password),
+      rol: "admin",
+    };
+    const ok = await guardarObjeto("agilk-cuentas", cuentas);
+    return ok ? { success: true } : { success: false, error: "Error al guardar en almacenamiento" };
+  } catch (err) {
+    return { success: false, error: "Error inesperado" };
+  }
+}
+
+export async function leerAdministradores(): Promise<string[]> {
+  try {
+    const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+    return Object.entries(cuentas)
+      .filter(([_, cuenta]) => cuenta.rol === "admin")
+      .map(([user]) => user);
+  } catch {
+    return [];
+  }
+}
+
+export async function eliminarCuentaAdmin(usuario: string): Promise<boolean> {
+  try {
+    const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+    delete cuentas[usuario];
+    return guardarObjeto("agilk-cuentas", cuentas);
+  } catch {
+    return false;
+  }
+}
+
+// Inicialización de datos para pruebas inmediatas si está vacío
+export async function inicializarDatosDemo(): Promise<void> {
+  try {
+    const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+    if (!cuentas || Object.keys(cuentas).length === 0) {
+      // Crear cuenta admin por defecto con clave 'admin123'
+      cuentas["admin"] = {
+        hash: hashSimple("admin123"),
+        rol: "admin",
+      };
+      // Crear un mensajero por defecto con clave '123456'
+      cuentas["carlos"] = {
+        hash: hashSimple("123456"),
+        rol: "mensajero",
+      };
+      await guardarObjeto("agilk-cuentas", cuentas);
+
+      await guardarPerfil("carlos", {
+        nombres: "Carlos Andrés",
+        apellidos: "Gómez Pérez",
+        cedula: "1020304050",
+        telefono: "3104567890",
+      });
+      await registrarMensajero("carlos");
+
+      // Clientes por defecto
+      const clientesExistentes = await leerClientes();
+      if (!clientesExistentes || Object.keys(clientesExistentes).length === 0) {
+        await guardarClientes({
+          "Restaurante La Casona": { tarifaHora: 14000 },
+          "Farmacias San Jorge": { tarifaHora: 12500 },
+          "Boutique Bella Moda": { tarifaHora: 13000 },
+        });
+      }
+
+      // Añadir una ubicación demo inicial para carlos (Bogotá centro)
+      await guardarUbicacion("carlos", {
+        lat: 4.60971,
+        lng: -74.08175,
+        ts: Date.now() - 1000 * 60 * 15,
+      });
+
+      // Añadir turnos y entregas de demostración para métricas
+      const turnosCarlos = await leerLista(`agilk-turnos:carlos`);
+      if (turnosCarlos.length === 0) {
+        const diaMs = 24 * 60 * 60 * 1000;
+        const ahora = Date.now();
+
+        // Turnos y entregas para carlos distribuidos en varios días y clientes
+        await agregarTurno("carlos", {
+          cliente: "Restaurante La Casona",
+          inicio: ahora - 1000 * 60 * 60 * 4,
+          fin: ahora - 1000 * 60 * 60 * 1,
+          duracionMin: 180,
+        });
+        await agregarEntrega("carlos", {
+          destino: "Calle 72 # 10-34, Of 502",
+          cliente: "Restaurante La Casona",
+          metodoPago: "efectivo",
+          duracionMin: 22,
+          fecha: new Date(ahora - 1000 * 60 * 60 * 2).toISOString(),
+        });
+        await agregarEntrega("carlos", {
+          destino: "Carrera 15 # 85-20, Apto 301",
+          cliente: "Restaurante La Casona",
+          metodoPago: "transferencia",
+          duracionMin: 18,
+          fecha: new Date(ahora - 1000 * 60 * 60 * 1.5).toISOString(),
+        });
+
+        // Ayer
+        await agregarTurno("carlos", {
+          cliente: "Farmacias San Jorge",
+          inicio: ahora - diaMs - 1000 * 60 * 60 * 5,
+          fin: ahora - diaMs - 1000 * 60 * 60 * 2,
+          duracionMin: 180,
+        });
+        await agregarEntrega("carlos", {
+          destino: "Av. Boyacá # 116-50",
+          cliente: "Farmacias San Jorge",
+          metodoPago: "datafono",
+          duracionMin: 25,
+          fecha: new Date(ahora - diaMs - 1000 * 60 * 60 * 4).toISOString(),
+        });
+        await agregarEntrega("carlos", {
+          destino: "Calle 127 # 19-20",
+          cliente: "Farmacias San Jorge",
+          metodoPago: "efectivo",
+          duracionMin: 19,
+          fecha: new Date(ahora - diaMs - 1000 * 60 * 60 * 3).toISOString(),
+        });
+
+        // Hace 2 días
+        await agregarTurno("carlos", {
+          cliente: "Boutique Bella Moda",
+          inicio: ahora - 2 * diaMs - 1000 * 60 * 60 * 6,
+          fin: ahora - 2 * diaMs - 1000 * 60 * 60 * 3,
+          duracionMin: 180,
+        });
+        await agregarEntrega("carlos", {
+          destino: "Calle 93 # 12-45",
+          cliente: "Boutique Bella Moda",
+          metodoPago: "transferencia",
+          duracionMin: 28,
+          fecha: new Date(ahora - 2 * diaMs - 1000 * 60 * 60 * 5).toISOString(),
+        });
+
+        // Registrar segundo mensajero demo 'mateo' para comparar en gráficos
+        cuentas["mateo"] = {
+          hash: hashSimple("123456"),
+          rol: "mensajero",
+        };
+        await guardarObjeto("agilk-cuentas", cuentas);
+        await guardarPerfil("mateo", {
+          nombres: "Mateo",
+          apellidos: "Suárez Rivas",
+          cedula: "1098765432",
+          telefono: "3127894561",
+        });
+        await registrarMensajero("mateo");
+        await guardarUbicacion("mateo", {
+          lat: 4.65312,
+          lng: -74.05784,
+          ts: Date.now() - 1000 * 60 * 25,
+        });
+
+        await agregarTurno("mateo", {
+          cliente: "Restaurante La Casona",
+          inicio: ahora - 1000 * 60 * 60 * 5,
+          fin: ahora - 1000 * 60 * 60 * 2,
+          duracionMin: 180,
+        });
+        await agregarEntrega("mateo", {
+          destino: "Calle 100 # 15-30",
+          cliente: "Restaurante La Casona",
+          metodoPago: "efectivo",
+          duracionMin: 20,
+          fecha: new Date(ahora - 1000 * 60 * 60 * 3.5).toISOString(),
+        });
+        await agregarTurno("mateo", {
+          cliente: "Farmacias San Jorge",
+          inicio: ahora - 3 * diaMs - 1000 * 60 * 60 * 4,
+          fin: ahora - 3 * diaMs - 1000 * 60 * 60 * 1,
+          duracionMin: 180,
+        });
+        await agregarEntrega("mateo", {
+          destino: "Carrera 7 # 67-10",
+          cliente: "Farmacias San Jorge",
+          metodoPago: "transferencia",
+          duracionMin: 15,
+          fecha: new Date(ahora - 3 * diaMs - 1000 * 60 * 60 * 2).toISOString(),
+        });
+      }
+
+      // Inicializar notificaciones demo si aún no existen
+      const notifsExistentes = await leerLista("agilk-notificaciones");
+      if (notifsExistentes.length === 0) {
+        const ahora = Date.now();
+        await guardarLista("agilk-notificaciones", [
+          {
+            id: `demo_notif_entrega_1`,
+            tipo: "entrega_completada",
+            titulo: "Entrega completada: Carlos Mendoza",
+            mensaje: "Carlos Mendoza completó entrega en Calle 72 # 10-34, Of 502 para Restaurante La Casona (22 min, Efectivo)",
+            usuario: "carlos",
+            nombreMensajero: "Carlos Mendoza",
+            cliente: "Restaurante La Casona",
+            destino: "Calle 72 # 10-34, Of 502",
+            metodoPago: "efectivo",
+            duracionMin: 22,
+            fechaIso: new Date(ahora - 1000 * 60 * 45).toISOString(),
+            leida: false,
+            prioridad: "info",
+          },
+          {
+            id: `demo_notif_limite_1`,
+            tipo: "limite_horas",
+            titulo: "Límite de jornada alcanzado: Carlos Mendoza",
+            mensaje: "Carlos Mendoza ha registrado 8.0h de turno acumuladas. Ha alcanzado el límite de jornada predefinido (8.0h).",
+            usuario: "carlos",
+            nombreMensajero: "Carlos Mendoza",
+            horasTrabajadas: 8.0,
+            limiteHoras: 8.0,
+            fechaIso: new Date(ahora - 1000 * 60 * 120).toISOString(),
+            leida: false,
+            prioridad: "alerta",
+          },
+        ]);
+      }
+    }
+  } catch (e) {
+    console.error("Error inicializando datos demo:", e);
+  }
+}
+
+// Obtener datos consolidados para el dashboard y gráficos de Recharts
+export async function obtenerDatosDashboard(): Promise<DashboardMetricsData> {
+  const [usuarios, clientesObj] = await Promise.all([
+    leerLista<string>("agilk-mensajeros"),
+    leerClientes(),
+  ]);
+
+  const entregasTotales: { entrega: EntregaRegistro; usuario: string }[] = [];
+  const horasPorMensajero: HorasMensajeroChartData[] = [];
+  const turnosTotales: { turno: TurnoRegistro; usuario: string }[] = [];
+  const todosTurnos: RawTurnoItem[] = [];
+  const todasEntregas: RawEntregaItem[] = [];
+  const listaMensajeros: MensajeroInfo[] = [];
+
+  let totalMonto = 0;
+  let totalMinutosEntregas = 0;
+
+  for (const u of usuarios) {
+    const [perfil, turnos, entregas] = await Promise.all([
+      leerPerfil(u),
+      leerLista<TurnoRegistro>(`agilk-turnos:${u}`),
+      leerLista<EntregaRegistro>(`agilk-entregas:${u}`),
+    ]);
+
+    let horasU = 0;
+    let montoU = 0;
+
+    const nombreCompleto = perfil?.nombres
+      ? `${perfil.nombres} ${perfil.apellidos ? perfil.apellidos.charAt(0) + "." : ""}`.trim()
+      : `@${u}`;
+
+    listaMensajeros.push({
+      usuario: u,
+      nombre: nombreCompleto,
+    });
+
+    for (const t of turnos) {
+      const min = t.duracionMin || 0;
+      const h = min / 60;
+      horasU += h;
+      const tarifa = clientesObj[t.cliente]?.tarifaHora || 0;
+      const montoTurno = h * tarifa;
+      montoU += montoTurno;
+      turnosTotales.push({ turno: t, usuario: u });
+      todosTurnos.push({
+        usuario: u,
+        cliente: t.cliente || "Sin cliente",
+        inicio: t.inicio,
+        fin: t.fin,
+        duracionMin: min,
+        tarifa,
+        monto: Math.round(montoTurno),
+        fechaIso: t.inicio ? new Date(t.inicio).toISOString() : new Date().toISOString(),
+      });
+    }
+
+    totalMonto += montoU;
+
+    for (let idx = 0; idx < entregas.length; idx++) {
+      const e = entregas[idx];
+      entregasTotales.push({ entrega: e, usuario: u });
+      totalMinutosEntregas += e.duracionMin || 0;
+      todasEntregas.push({
+        id: `${u}-${e.fecha || ''}-${idx}`,
+        usuario: u,
+        nombreMensajero: nombreCompleto,
+        cliente: e.cliente || "Sin cliente",
+        destino: e.destino || "",
+        metodoPago: e.metodoPago || "efectivo",
+        duracionMin: e.duracionMin || 0,
+        fechaIso: e.fecha || new Date().toISOString(),
+      });
+    }
+
+    horasPorMensajero.push({
+      usuario: u,
+      nombre: nombreCompleto,
+      horas: Number(horasU.toFixed(1)),
+      entregas: entregas.length,
+      monto: Math.round(montoU),
+    });
+  }
+
+  // Clientes list
+  const listaClientes: ClienteInfo[] = Object.entries(clientesObj || {}).map(([cNombre, cData]) => ({
+    nombre: cNombre,
+    tarifa: cData.tarifaHora || 0,
+  }));
+
+  // Agrupar horas por cliente
+  const horasClientesMap: Record<string, number> = {};
+  for (const cNombre of Object.keys(clientesObj || {})) {
+    horasClientesMap[cNombre] = 0;
+  }
+  for (const item of turnosTotales) {
+    const cNom = item.turno.cliente;
+    if (cNom) {
+      horasClientesMap[cNom] = (horasClientesMap[cNom] || 0) + ((item.turno.duracionMin || 0) / 60);
+    }
+  }
+
+  const horasPorCliente: HorasClienteChartData[] = Object.entries(horasClientesMap)
+    .map(([cliente, h]) => {
+      const tarifa = clientesObj[cliente]?.tarifaHora || 0;
+      return {
+        cliente,
+        horas: Number(h.toFixed(1)),
+        tarifa,
+        monto: Math.round(h * tarifa),
+      };
+    })
+    .sort((a, b) => b.horas - a.horas);
+
+  // Agrupar entregas por día (últimos 7 días con formato amigable)
+  const mapDias: Record<string, { entregas: number; totalMin: number }> = {};
+  const hoy = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(hoy);
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    mapDias[key] = { entregas: 0, totalMin: 0 };
+  }
+
+  for (const item of entregasTotales) {
+    const fechaIso = item.entrega.fecha ? item.entrega.fecha.slice(0, 10) : "";
+    if (fechaIso) {
+      if (!mapDias[fechaIso]) {
+        mapDias[fechaIso] = { entregas: 0, totalMin: 0 };
+      }
+      mapDias[fechaIso].entregas += 1;
+      mapDias[fechaIso].totalMin += item.entrega.duracionMin || 0;
+    }
+  }
+
+  const diasSemanaNombres = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+  const mesesNombres = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+
+  const entregasPorDia: EntregaDiaChartData[] = Object.entries(mapDias)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([fecha, d]) => {
+      const parts = fecha.split("-");
+      const year = parseInt(parts[0], 10);
+      const month = parseInt(parts[1], 10) - 1;
+      const day = parseInt(parts[2], 10);
+      const dateObj = new Date(year, month, day);
+      const diaSem = diasSemanaNombres[dateObj.getDay()] || "";
+      const diaNum = dateObj.getDate();
+      const mesNom = mesesNombres[dateObj.getMonth()] || "";
+      return {
+        fecha,
+        label: `${diaSem} ${diaNum} ${mesNom}`,
+        diaSemana: diaSem,
+        entregas: d.entregas,
+        duracionPromedio: d.entregas > 0 ? Math.round(d.totalMin / d.entregas) : 0,
+      };
+    });
+
+  const totalHoras = horasPorMensajero.reduce((acc, cur) => acc + cur.horas, 0);
+
+  return {
+    totalEntregas: entregasTotales.length,
+    totalHoras: Number(totalHoras.toFixed(1)),
+    totalMonto: Math.round(totalMonto),
+    totalMensajeros: usuarios.length,
+    totalClientes: Object.keys(clientesObj || {}).length,
+    promedioMinPorEntrega: entregasTotales.length > 0 ? Math.round(totalMinutosEntregas / entregasTotales.length) : 0,
+    entregasPorDia,
+    horasPorMensajero: horasPorMensajero.sort((a, b) => b.horas - a.horas),
+    horasPorCliente,
+    todosTurnos,
+    todasEntregas,
+    listaMensajeros,
+    listaClientes,
+  };
+}
+
+// ============================================================================
+// SISTEMA DE NOTIFICACIONES Y ALERTAS DE LÍMITES DE HORAS
+// ============================================================================
+
+export const CONFIG_NOTIFICACIONES_DEFAULT: ConfiguracionNotificaciones = {
+  limiteHorasDiario: 8,
+  alertaSonora: true,
+  notificarEntregas: true,
+  notificarLimitesHoras: true,
+};
+
+// Reproducir sonido sutil de notificación usando Web Audio API sin librerías externas
+export function reproducirSonidoNotificacion(): void {
+  try {
+    if (typeof window === "undefined") return;
+    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextClass) return;
+    const ctx = new AudioContextClass();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = "sine";
+    const now = ctx.currentTime;
+    osc.frequency.setValueAtTime(587.33, now); // D5
+    osc.frequency.setValueAtTime(880, now + 0.1); // A5
+
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.35);
+  } catch {
+    // Silenciar si el navegador bloquea la reproducción previa a interacción
+  }
+}
+
+export async function leerConfiguracionNotificaciones(): Promise<ConfiguracionNotificaciones> {
+  const guardada = await leerObjeto<Partial<ConfiguracionNotificaciones>>("agilk-config-notificaciones");
+  return {
+    ...CONFIG_NOTIFICACIONES_DEFAULT,
+    ...guardada,
+  };
+}
+
+export async function guardarConfiguracionNotificaciones(
+  config: ConfiguracionNotificaciones
+): Promise<boolean> {
+  return guardarObjeto("agilk-config-notificaciones", config);
+}
+
+export async function leerNotificaciones(): Promise<NotificacionItem[]> {
+  const lista = await leerLista<NotificacionItem>("agilk-notificaciones");
+  return lista.sort((a, b) => new Date(b.fechaIso).getTime() - new Date(a.fechaIso).getTime());
+}
+
+export async function guardarNotificaciones(notificaciones: NotificacionItem[]): Promise<boolean> {
+  const maximo = 120;
+  const recortadas = notificaciones.slice(0, maximo);
+  return guardarLista("agilk-notificaciones", recortadas);
+}
+
+export async function agregarNotificacion(
+  notif: Omit<NotificacionItem, "id" | "fechaIso" | "leida"> & { id?: string; fechaIso?: string }
+): Promise<NotificacionItem> {
+  const lista = await leerNotificaciones();
+  const nueva: NotificacionItem = {
+    id: notif.id || `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    fechaIso: notif.fechaIso || new Date().toISOString(),
+    leida: false,
+    ...notif,
+  };
+
+  const sinDuplicados = lista.filter((n) => n.id !== nueva.id);
+  const actualizada = [nueva, ...sinDuplicados];
+  await guardarNotificaciones(actualizada);
+  return nueva;
+}
+
+export async function marcarNotificacionLeida(id: string): Promise<boolean> {
+  const lista = await leerNotificaciones();
+  const actualizada = lista.map((n) => (n.id === id ? { ...n, leida: true } : n));
+  return guardarNotificaciones(actualizada);
+}
+
+export async function marcarTodasNotificacionesLeidas(): Promise<boolean> {
+  const lista = await leerNotificaciones();
+  const actualizada = lista.map((n) => ({ ...n, leida: true }));
+  return guardarNotificaciones(actualizada);
+}
+
+export async function eliminarNotificacion(id: string): Promise<boolean> {
+  const lista = await leerNotificaciones();
+  const actualizada = lista.filter((n) => n.id !== id);
+  return guardarNotificaciones(actualizada);
+}
+
+export async function limpiarNotificaciones(): Promise<boolean> {
+  return guardarNotificaciones([]);
+}
+
+export async function crearNotificacionEntrega(
+  usuario: string,
+  registro: EntregaRegistro
+): Promise<NotificacionItem | null> {
+  const config = await leerConfiguracionNotificaciones();
+  if (!config.notificarEntregas) return null;
+
+  const perfil = await leerPerfil(usuario);
+  const nombreCompleto = perfil?.nombres
+    ? `${perfil.nombres} ${perfil.apellidos ? perfil.apellidos.charAt(0) + "." : ""}`.trim()
+    : `@${usuario}`;
+
+  const clienteNombre = registro.cliente || "Cliente";
+  const destino = registro.destino || "Destino";
+  const min = registro.duracionMin || 0;
+  const metodoPago = registro.metodoPago || "efectivo";
+
+  const nueva = await agregarNotificacion({
+    tipo: "entrega_completada",
+    titulo: `Entrega completada: ${nombreCompleto}`,
+    mensaje: `${nombreCompleto} completó entrega en ${destino} para ${clienteNombre} (${min} min, ${metodoPago})`,
+    usuario,
+    nombreMensajero: nombreCompleto,
+    cliente: clienteNombre,
+    destino,
+    metodoPago,
+    duracionMin: min,
+    prioridad: "info",
+  });
+
+  if (config.alertaSonora) {
+    reproducirSonidoNotificacion();
+  }
+
+  return nueva;
+}
+
+export async function verificarYNotificarLimitesHoras(
+  limiteHorasParam?: number
+): Promise<NotificacionItem[]> {
+  const config = await leerConfiguracionNotificaciones();
+  if (!config.notificarLimitesHoras) return [];
+
+  const limiteHoras =
+    typeof limiteHorasParam === "number" && limiteHorasParam > 0
+      ? limiteHorasParam
+      : config.limiteHorasDiario || 8;
+
+  const [usuarios, notificacionesExistentes] = await Promise.all([
+    leerLista<string>("agilk-mensajeros"),
+    leerNotificaciones(),
+  ]);
+
+  const nuevasNotificaciones: NotificacionItem[] = [];
+  const hoyStr = new Date().toISOString().slice(0, 10);
+
+  for (const u of usuarios) {
+    const [perfil, turnos] = await Promise.all([
+      leerPerfil(u),
+      leerLista<TurnoRegistro>(`agilk-turnos:${u}`),
+    ]);
+
+    const nombreCompleto = perfil?.nombres
+      ? `${perfil.nombres} ${perfil.apellidos ? perfil.apellidos.charAt(0) + "." : ""}`.trim()
+      : `@${u}`;
+
+    // Agrupar turnos por fecha YYYY-MM-DD
+    const turnosPorFecha: Record<string, number> = {};
+    for (const t of turnos) {
+      const fecha = t.inicio ? new Date(t.inicio).toISOString().slice(0, 10) : hoyStr;
+      turnosPorFecha[fecha] = (turnosPorFecha[fecha] || 0) + (t.duracionMin || 0);
+    }
+
+    // Verificar fechas donde superó el límite (al menos fecha de hoy o más reciente)
+    for (const [fecha, totalMin] of Object.entries(turnosPorFecha)) {
+      const horas = totalMin / 60;
+      if (horas >= limiteHoras) {
+        // ID determinístico por fecha y entero de horas para evitar spam
+        const idAlerta = `limite_horas_${u}_${fecha}_${Math.floor(horas)}`;
+        const yaExiste = notificacionesExistentes.some((n) => n.id === idAlerta);
+
+        if (!yaExiste) {
+          const esUrgente = horas >= limiteHoras + 1.5;
+          const esHoy = fecha === hoyStr;
+          const fechaTexto = esHoy ? "hoy" : `el ${fecha}`;
+
+          const nuevaNotif: NotificacionItem = {
+            id: idAlerta,
+            tipo: "limite_horas",
+            titulo: `Límite de jornada alcanzado: ${nombreCompleto}`,
+            mensaje: `${nombreCompleto} ha acumulado ${horas.toFixed(1)}h de turno ${fechaTexto} (Límite predefinido: ${limiteHoras}h). Se recomienda coordinar relevo o pausar la asignación de pedidos.`,
+            usuario: u,
+            nombreMensajero: nombreCompleto,
+            horasTrabajadas: Number(horas.toFixed(1)),
+            limiteHoras,
+            fechaIso: new Date().toISOString(),
+            leida: false,
+            prioridad: esUrgente ? "urgente" : "alerta",
+          };
+          nuevasNotificaciones.push(nuevaNotif);
+        }
+      }
+    }
+  }
+
+  if (nuevasNotificaciones.length > 0) {
+    const listaActual = await leerNotificaciones();
+    const combinada = [...nuevasNotificaciones, ...listaActual];
+    await guardarNotificaciones(combinada);
+    if (config.alertaSonora) {
+      reproducirSonidoNotificacion();
+    }
+  }
+
+  return nuevasNotificaciones;
+}
+
+export async function crearNotificacionPrueba(
+  tipo: "entrega_completada" | "limite_horas"
+): Promise<NotificacionItem> {
+  const config = await leerConfiguracionNotificaciones();
+  const ts = Date.now();
+
+  let nueva: NotificacionItem;
+
+  if (tipo === "entrega_completada") {
+    nueva = {
+      id: `notif_demo_entrega_${ts}`,
+      tipo: "entrega_completada",
+      titulo: "Nueva entrega: Carlos Mendoza",
+      mensaje: "Carlos Mendoza completó entrega en Calle 116 # 7-15 para Farmacias San Jorge (18 min, Efectivo)",
+      usuario: "carlos",
+      nombreMensajero: "Carlos Mendoza",
+      cliente: "Farmacias San Jorge",
+      destino: "Calle 116 # 7-15",
+      duracionMin: 18,
+      metodoPago: "efectivo",
+      fechaIso: new Date(ts).toISOString(),
+      leida: false,
+      prioridad: "info",
+    };
+  } else {
+    nueva = {
+      id: `notif_demo_limite_${ts}`,
+      tipo: "limite_horas",
+      titulo: `Alerta: Límite de ${config.limiteHorasDiario}h alcanzado`,
+      mensaje: `Mateo Suárez ha alcanzado ${(config.limiteHorasDiario + 0.2).toFixed(1)} horas trabajadas hoy. Ha alcanzado el límite predefinido (${config.limiteHorasDiario}h).`,
+      usuario: "mateo",
+      nombreMensajero: "Mateo Suárez",
+      horasTrabajadas: Number((config.limiteHorasDiario + 0.2).toFixed(1)),
+      limiteHoras: config.limiteHorasDiario,
+      fechaIso: new Date(ts).toISOString(),
+      leida: false,
+      prioridad: "alerta",
+    };
+  }
+
+  const notificaciones = await leerNotificaciones();
+  await guardarNotificaciones([nueva, ...notificaciones]);
+
+  if (config.alertaSonora) {
+    reproducirSonidoNotificacion();
+  }
+
+  return nueva;
+}
+
