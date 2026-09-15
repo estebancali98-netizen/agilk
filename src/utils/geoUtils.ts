@@ -16,7 +16,8 @@ export interface EstimacionRuta {
  */
 export function calcularEstimacionEntrega(
   direccionDestino: string,
-  origenCoords?: { lat: number; lng: number } | null
+  origenCoords?: { lat: number; lng: number } | null,
+  direccionOrigen?: string
 ): EstimacionRuta {
   const texto = direccionDestino.trim();
   if (!texto) {
@@ -31,7 +32,11 @@ export function calcularEstimacionEntrega(
 
   // Generar enlaces universales de navegación
   const encodedDestino = encodeURIComponent(texto);
-  const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodedDestino}`;
+  const originParam = direccionOrigen ? `&origin=${encodeURIComponent(direccionOrigen)}` : "";
+  const mapsUrl = `https://www.google.com/maps/dir/?api=1${originParam}&destination=${encodedDestino}`;
+  
+  // Waze format doesn't natively support full text routing from another address easily via URI scheme in the same way, 
+  // we'll keep waze pointing to destination
   const wazeUrl = `https://waze.com/ul?q=${encodedDestino}&navigate=yes`;
 
   // Estimación matemática basada en longitud del texto, números de calle/carrera o distancia euclidiana si hay GPS

@@ -14,6 +14,7 @@ export interface UserProfile {
 
 export interface Cliente {
   tarifaHora: number;
+  direccion?: string;
 }
 
 export interface TurnoRegistro {
@@ -44,6 +45,7 @@ export interface EntregaRegistro {
   distanciaKm?: number;
   tiempoEstimadoMin?: number;
   foto?: string | null;
+  fotoDatafono?: string | null;
   nota?: string;
   novedades?: NovedadItem[];
 }
@@ -82,6 +84,7 @@ export interface Pedido {
   cliente: string;
   metodoPago: string;
   foto: string | null;
+  fotoDatafono?: string | null;
   observacion: string | null;
   observacionTs: number | null;
   novedades?: NovedadItem[];

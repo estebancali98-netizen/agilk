@@ -6,8 +6,20 @@ import { AdminPanel } from "./components/AdminPanel";
 import { inicializarDatosDemo } from "./services/storage";
 
 export default function App() {
-  const [nombre, setNombre] = useState<string>("");
-  const [rol, setRol] = useState<UserRole | "">("");
+  const [nombre, setNombre] = useState<string>(() => {
+    try {
+      return localStorage.getItem("agilk_session_user") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [rol, setRol] = useState<UserRole | "">(() => {
+    try {
+      return (localStorage.getItem("agilk_session_role") as UserRole) || "";
+    } catch {
+      return "";
+    }
+  });
   const [iniciado, setIniciado] = useState<boolean>(false);
 
   useEffect(() => {
@@ -18,11 +30,23 @@ export default function App() {
   }, []);
 
   function handleLoginSuccess(usuario: string, userRol: UserRole) {
+    try {
+      localStorage.setItem("agilk_session_user", usuario);
+      localStorage.setItem("agilk_session_role", userRol);
+    } catch (e) {
+      console.warn("No se pudo guardar la sesión en localStorage", e);
+    }
     setNombre(usuario);
     setRol(userRol);
   }
 
   function cerrarSesion() {
+    try {
+      localStorage.removeItem("agilk_session_user");
+      localStorage.removeItem("agilk_session_role");
+    } catch (e) {
+      console.warn("No se pudo limpiar la sesión de localStorage", e);
+    }
     setNombre("");
     setRol("");
   }

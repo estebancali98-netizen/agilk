@@ -23,6 +23,8 @@ import {
   ListFilter,
   Layers,
   ArrowRight,
+  Image as ImageIcon,
+  X,
 } from "lucide-react";
 import { RawEntregaItem, MensajeroInfo, ClienteInfo } from "../types";
 import { TOKENS, moneda } from "./Common";
@@ -154,6 +156,13 @@ export const AdminEntregasCalendario: React.FC<Props> = ({
 
   // Estado de copiado temporal
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
+
+  // Modal para ver foto de entrega o voucher de datáfono
+  const [modalFoto, setModalFoto] = useState<{
+    titulo: string;
+    foto: string;
+    subtitulo: string;
+  } | null>(null);
 
   // Mapa de nombres de mensajeros para búsqueda rápida
   const mensajerosMap = useMemo(() => {
@@ -1040,10 +1049,51 @@ Método de Pago: ${e.metodoPago || "Efectivo"}`;
                         {/* Destino y dirección */}
                         <div className="flex items-start gap-2 bg-slate-50 p-2 rounded-lg border border-slate-100">
                           <MapPin size={14} className="text-rose-500 shrink-0 mt-0.5" />
-                          <div className="text-xs text-slate-800 font-medium leading-relaxed">
+                          <div className="text-xs text-slate-800 font-medium leading-relaxed flex-1">
                             {entrega.destino || "Sin dirección registrada"}
                           </div>
                         </div>
+
+                        {/* Evidencias fotográficas (Voucher datáfono o foto entrega) */}
+                        {(entrega.fotoDatafono || entrega.foto) && (
+                          <div className="flex items-center gap-2 flex-wrap pt-1">
+                            {entrega.fotoDatafono && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setModalFoto({
+                                    titulo: "Evidencia de Pago Datáfono (Voucher)",
+                                    subtitulo: `Despacho para ${entrega.cliente} · Mensajero: @${entrega.usuario} · ${formatearHora(entrega.fechaIso)}`,
+                                    foto: entrega.fotoDatafono!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                                title="Ver comprobante o voucher de datáfono"
+                              >
+                                <CreditCard size={12} className="text-blue-600" />
+                                <span>Ver Voucher Datáfono</span>
+                              </button>
+                            )}
+
+                            {entrega.foto && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setModalFoto({
+                                    titulo: "Fotografía de Entrega",
+                                    subtitulo: `Despacho para ${entrega.cliente} · Mensajero: @${entrega.usuario} · ${formatearHora(entrega.fechaIso)}`,
+                                    foto: entrega.foto!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                                title="Ver foto de la entrega"
+                              >
+                                <ImageIcon size={12} className="text-slate-600" />
+                                <span>Foto Entrega</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {/* Pie: Mensajero y método de cobro */}
                         <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-xs">
@@ -1058,7 +1108,11 @@ Método de Pago: ${e.metodoPago || "Efectivo"}`;
                           </div>
 
                           <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded capitalize">
+                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded capitalize ${
+                              entrega.metodoPago === "datafono"
+                                ? "bg-blue-100 text-blue-800 border border-blue-200 font-bold"
+                                : "bg-slate-100 text-slate-600"
+                            }`}>
                               {entrega.metodoPago || "Efectivo"}
                             </span>
 
@@ -1084,6 +1138,143 @@ Método de Pago: ${e.metodoPago || "Efectivo"}`;
           </div>
         </div>
       </div>
+
+      {/* Modal de visualización de comprobante o fotografía */}
+      {modalFoto && (
+        <div
+          id="modal-visualizador-foto"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(10, 40, 97, 0.75)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: "16px",
+          }}
+          onClick={() => setModalFoto(null)}
+        >
+          <div
+            style={{
+              background: "#FFFFFF",
+              borderRadius: "16px",
+              maxWidth: "520px",
+              width: "100%",
+              overflow: "hidden",
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
+              border: `1px solid ${TOKENS.line}`,
+              display: "flex",
+              flexDirection: "column",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header del modal */}
+            <div
+              style={{
+                padding: "16px 20px",
+                borderBottom: `1px solid ${TOKENS.line}`,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                background: "#FAFBFD",
+              }}
+            >
+              <div>
+                <h4
+                  style={{
+                    fontFamily: "'Space Grotesk', sans-serif",
+                    fontWeight: 700,
+                    fontSize: 16,
+                    color: TOKENS.ink,
+                    margin: 0,
+                  }}
+                >
+                  {modalFoto.titulo}
+                </h4>
+                <p
+                  style={{
+                    fontSize: 12,
+                    color: TOKENS.muted,
+                    margin: "4px 0 0 0",
+                  }}
+                >
+                  {modalFoto.subtitulo}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setModalFoto(null)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  color: TOKENS.muted,
+                  padding: 4,
+                }}
+                title="Cerrar ventana"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Imagen ampliada */}
+            <div
+              style={{
+                padding: "16px",
+                background: "#0F172A",
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                maxHeight: "65vh",
+                overflow: "auto",
+              }}
+            >
+              <img
+                src={modalFoto.foto}
+                alt={modalFoto.titulo}
+                style={{
+                  maxWidth: "100%",
+                  maxHeight: "55vh",
+                  objectFit: "contain",
+                  borderRadius: 8,
+                }}
+              />
+            </div>
+
+            {/* Footer con botón de cerrar */}
+            <div
+              style={{
+                padding: "12px 20px",
+                borderTop: `1px solid ${TOKENS.line}`,
+                display: "flex",
+                justifyContent: "flex-end",
+                background: "#FAFBFD",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setModalFoto(null)}
+                style={{
+                  background: "#123E8F",
+                  color: "#FFFFFF",
+                  border: "none",
+                  borderRadius: 8,
+                  padding: "8px 18px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Cerrar comprobante
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+

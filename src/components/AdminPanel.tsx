@@ -43,7 +43,6 @@ import {
   Cliente,
   PagoUsuarioData,
   PagoUsuarioClienteDetalle,
-  RendimientoData,
   UbicacionCoords,
   TurnoRegistro,
   DashboardMetricsData,
@@ -59,6 +58,7 @@ import {
   NotificacionToastBanner,
 } from "./AdminNotificacionesModal";
 import { AdminFotosModal } from "./AdminFotosModal";
+import { LiveGPSMap } from "./LiveGPSMap";
 import {
   Logo,
   Metric,
@@ -123,7 +123,7 @@ interface MensajeroItem extends UserProfile {
 }
 
 export function AdminPanel({ onLogout }: AdminPanelProps) {
-  const [tab, setTab] = useState<"dashboard" | "calendario" | "usuarios" | "clientes" | "pagos" | "ubicaciones" | "rendimiento">("dashboard");
+  const [tab, setTab] = useState<"dashboard" | "calendario" | "usuarios" | "clientes" | "pagos" | "ubicaciones">("dashboard");
   const [modoAncho, setModoAncho] = useState(true);
   const [dashboardData, setDashboardData] = useState<DashboardMetricsData | null>(null);
   const [cargandoDashboard, setCargandoDashboard] = useState(false);
@@ -135,7 +135,6 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   // Estado del Modal de Reporte PDF y sub-vista de Dashboard unificado
   const [modalReporteAbierto, setModalReporteAbierto] = useState<boolean>(false);
   const [mensajeroReporteSeleccionado, setMensajeroReporteSeleccionado] = useState<string>("");
-  const [subVistaDashboard, setSubVistaDashboard] = useState<"todo" | "graficas" | "operativo">("todo");
 
   // Sistema de Notificaciones y Alertas de Horas Límites
   const [notificaciones, setNotificaciones] = useState<NotificacionItem[]>([]);
@@ -188,7 +187,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   const [clientes, setClientes] = useState<Record<string, Cliente>>({});
   const [formCliente, setFormCliente] = useState(false);
   const [errorCliente, setErrorCliente] = useState("");
-  const [campoC, setCampoC] = useState({ nombre: "", tarifa: "" });
+  const [campoC, setCampoC] = useState({ nombre: "", tarifa: "", direccion: "" });
   const [clienteAEliminar, setClienteAEliminar] = useState<string | null>(null);
 
   // Estados para modificar cliente
@@ -196,6 +195,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     nombreOriginal: string;
     nombre: string;
     tarifa: string;
+    direccion: string;
   } | null>(null);
   const [guardandoClienteEdit, setGuardandoClienteEdit] = useState(false);
   const [errorClienteEdit, setErrorClienteEdit] = useState<string | null>(null);
@@ -212,9 +212,6 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   const [turnosActivos, setTurnosActivos] = useState<{ usuario: string; turno: TurnoActivoState }[]>([]);
   const [fotoPuntoModal, setFotoPuntoModal] = useState<{ usuario: string; cliente: string; foto: string } | null>(null);
 
-  // Rendimiento
-  const [rendimiento, setRendimiento] = useState<RendimientoData[]>([]);
-  const [rendimientoVista, setRendimientoVista] = useState<"mensajeros" | "clientes" | "total">("mensajeros");
 
   // Cargas de datos
   async function cargarUsuarios() {
@@ -336,27 +333,6 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     setCargando(false);
   }
 
-  async function cargarRendimiento() {
-    setCargando(true);
-    const usuarios = await leerLista<string>("agilk-mensajeros");
-    const datos: RendimientoData[] = [];
-    for (const u of usuarios) {
-      const turnos = await leerLista<TurnoRegistro>(`agilk-turnos:${u}`);
-      const entregas = await leerLista<{ duracionMin: number }>(`agilk-entregas:${u}`);
-      const horas = turnos.reduce((s, t) => s + (t.duracionMin || 0), 0) / 60;
-      const promedioMin = entregas.length
-        ? entregas.reduce((s, e) => s + (e.duracionMin || 0), 0) / entregas.length
-        : 0;
-      datos.push({
-        usuario: u,
-        horas,
-        cantEntregas: entregas.length,
-        promedioMin,
-      });
-    }
-    setRendimiento(datos);
-    setCargando(false);
-  }
 
   async function cargarDashboard() {
     setCargandoDashboard(true);
@@ -376,10 +352,6 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     if (tab === "clientes") cargarClientes();
     if (tab === "pagos") cargarPagos(pagoFechaInicio, pagoFechaFin);
     if (tab === "ubicaciones") cargarUbicaciones();
-    if (tab === "rendimiento") {
-      cargarRendimiento();
-      cargarDashboard();
-    }
   }, [tab, tick, pagoFechaInicio, pagoFechaFin]);
 
   useEffect(() => {
@@ -541,25 +513,29 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
 
   // Clientes
   async function crearCliente() {
-    const { nombre, tarifa } = campoC;
+    const { nombre, tarifa, direccion } = campoC;
     const tarifaNum = Number(tarifa);
     if (!nombre.trim() || !tarifa || isNaN(tarifaNum) || tarifaNum <= 0) {
       setErrorCliente("Completa el nombre y una tarifa por hora válida");
       return;
     }
     const nombreTrim = nombre.trim();
+    const direccionTrim = direccion.trim();
     const obj = await leerClientes();
     if (obj[nombreTrim]) {
       setErrorCliente("Ese cliente ya existe");
       return;
     }
-    obj[nombreTrim] = { tarifaHora: tarifaNum };
+    obj[nombreTrim] = { 
+      tarifaHora: tarifaNum,
+      direccion: direccionTrim || undefined
+    };
     const ok = await guardarClientes(obj);
     if (!ok) {
       setErrorCliente("No se pudo guardar el cliente. Intenta de nuevo.");
       return;
     }
-    setCampoC({ nombre: "", tarifa: "" });
+    setCampoC({ nombre: "", tarifa: "", direccion: "" });
     setErrorCliente("");
     setFormCliente(false);
     setTick((t) => t + 1);
@@ -654,7 +630,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
       const res = await modificarCliente(
         clienteAEditar.nombreOriginal,
         nombreNuevo,
-        tarifaNum
+        tarifaNum,
+        clienteAEditar.direccion
       );
       if (!res.success) {
         setErrorClienteEdit(res.error || "Error al actualizar el cliente");
@@ -889,14 +866,14 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
           className="flex flex-wrap gap-1.5 p-1 bg-[#F8FAFC] border border-[#E1E6EF] rounded-xl overflow-x-auto"
         >
           {[
-            ["dashboard", "Dashboard & Rendimiento", BarChart3],
+            ["dashboard", "Dashboard", BarChart3],
             ["calendario", "Calendario de Entregas", CalendarDays],
             ["usuarios", "Usuarios", Users],
             ["clientes", "Clientes", Building2],
             ["pagos", "Pagos por Usuario", Wallet],
             ["ubicaciones", "Mapa GPS", MapPin],
           ].map(([key, label, IconComponent]: any) => {
-            const isSelected = tab === key || (key === "dashboard" && tab === "rendimiento");
+            const isSelected = tab === key;
             return (
               <button
                 key={key}
@@ -916,11 +893,11 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
         </div>
 
         {/* ======================================================== */}
-        {/* PESTAÑA: DASHBOARD Y RENDIMIENTO OPERATIVO (UNIFICADO)   */}
+        {/* PESTAÑA: DASHBOARD                                       */}
         {/* ======================================================== */}
-        {(tab === "dashboard" || tab === "rendimiento") && (
+        {tab === "dashboard" && (
           <div id="tab-content-dashboard" className="w-full mt-2 flex flex-col gap-5">
-            {/* Barra superior de control del Dashboard & Rendimiento */}
+            {/* Barra superior de control del Dashboard */}
             <div
               id="dashboard-header-bar"
               className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#0A2861] via-[#123E8F] to-[#1E40AF] text-white shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -931,7 +908,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                 </div>
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-white font-['Space_Grotesk'] m-0 flex items-center gap-2">
-                    Dashboard & Rendimiento Operativo
+                    Dashboard Operativo
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
                       En vivo
                     </span>
@@ -1043,51 +1020,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
               </div>
             )}
 
-            {/* Sub-selector de vista: Todo / Solo Gráficas / Desglose Operativo */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 border-b border-slate-200">
-              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 self-start">
-                <button
-                  type="button"
-                  id="btn-subvista-todo"
-                  onClick={() => setSubVistaDashboard("todo")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    subVistaDashboard === "todo"
-                      ? "bg-white text-[#123E8F] shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Layers size={13} />
-                  <span>Vista Unificada (Todo)</span>
-                </button>
-                <button
-                  type="button"
-                  id="btn-subvista-graficas"
-                  onClick={() => setSubVistaDashboard("graficas")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    subVistaDashboard === "graficas"
-                      ? "bg-white text-[#123E8F] shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <BarChart3 size={13} />
-                  <span>Gráficas & Analítica</span>
-                </button>
-                <button
-                  type="button"
-                  id="btn-subvista-operativo"
-                  onClick={() => setSubVistaDashboard("operativo")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                    subVistaDashboard === "operativo"
-                      ? "bg-white text-[#123E8F] shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Clock size={13} />
-                  <span>Desglose Operativo</span>
-                </button>
-              </div>
-
-              {dashboardData && (
+            {dashboardData && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 border-b border-slate-200">
                 <div className="text-xs text-slate-500 font-medium flex items-center gap-3">
                   <span>
                     Total: <strong className="text-slate-700">{dashboardData.totalEntregas}</strong> despachos
@@ -1101,261 +1035,21 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                     Liquidación: <strong className="text-emerald-600 font-bold">{moneda(dashboardData.totalMonto)}</strong>
                   </span>
                 </div>
-              )}
+              </div>
+            )}
+
+            {/* GRÁFICAS Y ANALÍTICA INTERACTIVA */}
+            <div id="seccion-graficas-dashboard" className="w-full">
+              <AdminDashboardCharts
+                metrics={dashboardData}
+                cargando={cargandoDashboard}
+                onRefresh={() => {
+                  setTick((t) => t + 1);
+                  cargarDashboard();
+                }}
+              />
             </div>
 
-            {/* SECCIÓN 1: GRÁFICAS Y ANALÍTICA INTERACTIVA */}
-            {(subVistaDashboard === "todo" || subVistaDashboard === "graficas") && (
-              <div id="seccion-graficas-dashboard" className="w-full">
-                <AdminDashboardCharts
-                  metrics={dashboardData}
-                  cargando={cargandoDashboard}
-                  onRefresh={() => {
-                    setTick((t) => t + 1);
-                    cargarDashboard();
-                    cargarRendimiento();
-                  }}
-                />
-              </div>
-            )}
-
-            {/* SECCIÓN 2: DESGLOSE OPERATIVO DE RENDIMIENTO */}
-            {(subVistaDashboard === "todo" || subVistaDashboard === "operativo") && (
-              <div
-                id="seccion-desglose-operativo"
-                className="bg-white p-5 rounded-2xl border border-[#E1E6EF] shadow-xs flex flex-col gap-4 mt-1"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F1F5F9]">
-                  <div>
-                    <h3 className="text-sm sm:text-base font-bold text-[#0A2861] font-['Space_Grotesk'] m-0 flex items-center gap-2">
-                      <Activity size={17} className="text-[#123E8F]" />
-                      Desglose Operativo de Rendimiento
-                    </h3>
-                    <p className="text-xs text-[#6B7280] m-0 mt-0.5">
-                      Consulta la productividad individual con opción de generar su reporte PDF oficial
-                    </p>
-                  </div>
-
-                  <div className="flex rounded-lg border border-[#CBD5E1] p-0.5 bg-[#F8FAFC] text-xs">
-                    <button
-                      type="button"
-                      id="rendimiento-tab-mensajeros"
-                      onClick={() => setRendimientoVista("mensajeros")}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 font-semibold rounded-md transition-colors cursor-pointer ${
-                        rendimientoVista === "mensajeros"
-                          ? "bg-[#123E8F] text-white shadow-xs"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
-                    >
-                      <Users size={13} />
-                      <span>Mensajeros ({dashboardData?.horasPorMensajero?.length || 0})</span>
-                    </button>
-                    <button
-                      type="button"
-                      id="rendimiento-tab-clientes"
-                      onClick={() => setRendimientoVista("clientes")}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 font-semibold rounded-md transition-colors cursor-pointer ${
-                        rendimientoVista === "clientes"
-                          ? "bg-[#123E8F] text-white shadow-xs"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
-                    >
-                      <Building2 size={13} />
-                      <span>Clientes ({dashboardData?.horasPorCliente?.length || 0})</span>
-                    </button>
-                    <button
-                      type="button"
-                      id="rendimiento-tab-total"
-                      onClick={() => setRendimientoVista("total")}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 font-semibold rounded-md transition-colors cursor-pointer ${
-                        rendimientoVista === "total"
-                          ? "bg-[#0A2861] text-white shadow-xs"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
-                    >
-                      <span>∑ Totalizar Plataforma</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Vista: Mensajeros con botón de Reporte PDF individual */}
-                {rendimientoVista === "mensajeros" && (
-                  <div>
-                    {cargando && <div style={emptyStyle}>Cargando rendimiento de mensajeros…</div>}
-                    {!cargando && (!dashboardData?.horasPorMensajero || dashboardData.horasPorMensajero.length === 0) && (
-                      <div style={emptyStyle}>No hay actividad de mensajeros registrada aún.</div>
-                    )}
-                    {!cargando && dashboardData?.horasPorMensajero && dashboardData.horasPorMensajero.length > 0 && (
-                      <div className={modoAncho ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5" : "flex flex-col gap-2.5"}>
-                        {dashboardData.horasPorMensajero.map((m) => {
-                          const ent = dashboardData.todasEntregas?.filter((e) => e.usuario === m.usuario) || [];
-                          const totalMin = ent.reduce((s, e) => s + (e.duracionMin || 0), 0);
-                          const promMin = ent.length > 0 ? Math.round(totalMin / ent.length) : 0;
-                          return (
-                            <div
-                              key={m.usuario}
-                              id={`admin-rendimiento-card-${m.usuario}`}
-                              style={cardStyle}
-                              className="hover:border-blue-300 hover:shadow-md transition-all flex flex-col justify-between"
-                            >
-                              <div>
-                                <div style={cardTitle} className="justify-between items-start">
-                                  <div className="flex items-center gap-2">
-                                    <div className="p-1.5 rounded-lg bg-blue-50 text-[#123E8F]">
-                                      <Users size={16} />
-                                    </div>
-                                    <div>
-                                      <span className="font-bold text-[#0A2861] block leading-tight">
-                                        {m.nombre}
-                                      </span>
-                                      <span className="text-[11px] font-mono text-gray-500">
-                                        @{m.usuario}
-                                      </span>
-                                    </div>
-                                  </div>
-                                  <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                                    Activo
-                                  </span>
-                                </div>
-
-                                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
-                                  <Metric label="Horas trabajadas" valor={`${m.horas.toFixed(1)} h`} />
-                                  <Metric label="Entregas hechas" valor={m.entregas} />
-                                  <Metric label="Prom. por entrega" valor={`${promMin} min`} />
-                                  <Metric label="Total a liquidar" valor={moneda(m.monto)} />
-                                </div>
-                              </div>
-
-                              {/* Botón directo para generar Reporte PDF para este mensajero */}
-                              <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-center justify-between">
-                                <span className="text-[11px] text-slate-400">
-                                  Liquidación: {moneda(m.monto)} COP
-                                </span>
-                                <button
-                                  type="button"
-                                  id={`btn-reporte-pdf-rendimiento-${m.usuario}`}
-                                  onClick={() => {
-                                    setMensajeroReporteSeleccionado(m.usuario);
-                                    setModalReporteAbierto(true);
-                                  }}
-                                  className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[#EEF3FC] hover:bg-[#DDE9FA] text-[#123E8F] border border-blue-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-                                  title={`Generar reporte PDF para ${m.nombre}`}
-                                >
-                                  <FileText size={13} />
-                                  <span>Reporte PDF</span>
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Vista: Clientes */}
-                {rendimientoVista === "clientes" && (
-                  <div>
-                    {(!dashboardData?.horasPorCliente || dashboardData.horasPorCliente.length === 0) && (
-                      <div style={emptyStyle}>No hay actividad con clientes registrada aún.</div>
-                    )}
-                    {dashboardData?.horasPorCliente && dashboardData.horasPorCliente.length > 0 && (
-                      <div className={modoAncho ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5" : "flex flex-col gap-2.5"}>
-                        {dashboardData.horasPorCliente.map((c) => {
-                          const ent = dashboardData.todasEntregas?.filter((e) => e.cliente === c.cliente) || [];
-                          const totalMin = ent.reduce((s, e) => s + (e.duracionMin || 0), 0);
-                          const promMin = ent.length > 0 ? Math.round(totalMin / ent.length) : 0;
-                          return (
-                            <div
-                              key={c.cliente}
-                              id={`admin-rendimiento-cliente-${c.cliente}`}
-                              style={cardStyle}
-                              className="hover:border-blue-300 hover:shadow-md transition-all"
-                            >
-                              <div style={cardTitle} className="justify-between items-start">
-                                <div className="flex items-center gap-2">
-                                  <div className="p-1.5 rounded-lg bg-blue-50 text-[#123E8F]">
-                                    <Building2 size={16} />
-                                  </div>
-                                  <div>
-                                    <span className="font-bold text-[#0A2861] block leading-tight">
-                                      {c.cliente}
-                                    </span>
-                                    <span className="text-[11px] font-semibold text-emerald-700">
-                                      Tarifa: {moneda(c.tarifa)}/h
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 12 }}>
-                                <Metric label="Horas contratadas" valor={`${c.horas.toFixed(1)} h`} />
-                                <Metric label="Entregas recibidas" valor={ent.length} />
-                                <Metric label="Promedio entrega" valor={`${promMin} min`} />
-                                <Metric label="Total facturado" valor={moneda(c.monto)} />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Vista: Totalizar Plataforma */}
-                {rendimientoVista === "total" && dashboardData && (
-                  <div
-                    id="admin-rendimiento-total-consolidado"
-                    className="bg-[#0A2861] text-white p-6 rounded-2xl shadow-sm flex flex-col gap-4"
-                  >
-                    <div className="flex items-center justify-between pb-3 border-b border-blue-800/60">
-                      <div className="flex items-center gap-2">
-                        <BarChart3 size={20} className="text-amber-400" />
-                        <span className="font-bold text-base font-['Space_Grotesk'] text-white">
-                          Consolidado Total de Rendimiento (Plataforma General)
-                        </span>
-                      </div>
-                      <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                        ∑ Todos los turnos y despachos
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                      <div className="bg-white/10 p-3.5 rounded-xl backdrop-blur-xs">
-                        <span className="text-xs text-blue-200 block">Horas Totales Trabajadas</span>
-                        <span className="text-2xl font-bold font-['Space_Grotesk'] text-white mt-1 block">
-                          {dashboardData.totalHoras.toFixed(1)} h
-                        </span>
-                        <span className="text-[11px] text-blue-300">En todos los turnos</span>
-                      </div>
-
-                      <div className="bg-white/10 p-3.5 rounded-xl backdrop-blur-xs">
-                        <span className="text-xs text-blue-200 block">Entregas Despachadas</span>
-                        <span className="text-2xl font-bold font-['Space_Grotesk'] text-white mt-1 block">
-                          {dashboardData.totalEntregas}
-                        </span>
-                        <span className="text-[11px] text-blue-300">Total global</span>
-                      </div>
-
-                      <div className="bg-white/10 p-3.5 rounded-xl backdrop-blur-xs">
-                        <span className="text-xs text-blue-200 block">Promedio Minutos / Entrega</span>
-                        <span className="text-2xl font-bold font-['Space_Grotesk'] text-amber-300 mt-1 block">
-                          {dashboardData.promedioMinPorEntrega} min
-                        </span>
-                        <span className="text-[11px] text-blue-300">Tiempo de ciclo promedio</span>
-                      </div>
-
-                      <div className="bg-white/10 p-3.5 rounded-xl backdrop-blur-xs">
-                        <span className="text-xs text-blue-200 block">Monto Total Liquidado</span>
-                        <span className="text-2xl font-bold font-['Space_Grotesk'] text-emerald-300 mt-1 block">
-                          {moneda(dashboardData.totalMonto)}
-                        </span>
-                        <span className="text-[11px] text-blue-300">Horas * tarifas</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         )}
 
@@ -1930,6 +1624,13 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                   style={inputStyle}
                 />
                 <input
+                  id="input-client-address"
+                  value={campoC.direccion}
+                  onChange={(e) => setCampoC({ ...campoC, direccion: e.target.value })}
+                  placeholder="Dirección del cliente (sede)"
+                  style={inputStyle}
+                />
+                <input
                   id="input-client-rate"
                   value={campoC.tarifa}
                   onChange={(e) => setCampoC({ ...campoC, tarifa: e.target.value })}
@@ -2011,6 +1712,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                                 nombreOriginal: nombreC,
                                 nombre: nombreC,
                                 tarifa: String(clienteData.tarifaHora || 0),
+                                direccion: clienteData.direccion || "",
                               });
                               setErrorClienteEdit(null);
                             }}
@@ -2779,14 +2481,10 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                       </div>
                     </div>
                     {loc ? (
-                      <iframe
-                        id={`iframe-gps-${usuario}`}
-                        title={`Ubicación de ${usuario}`}
-                        width="100%"
-                        height="150"
-                        style={{ border: 0, display: "block" }}
-                        loading="lazy"
-                        src={`https://maps.google.com/maps?q=${loc.lat},${loc.lng}&z=15&output=embed`}
+                      <LiveGPSMap
+                        coords={loc}
+                        usuario={usuario}
+                        height={160}
                       />
                     ) : (
                       <div style={{ padding: "16px", textAlign: "center", color: TOKENS.muted, fontSize: 12 }}>
@@ -3376,6 +3074,22 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                     style={{ ...inputStyle, width: "100%", fontSize: 13, padding: "8px 10px" }}
                     placeholder="Ej. 12000"
                     min="1"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Dirección (Sede):
+                  </label>
+                  <input
+                    type="text"
+                    id="edit-cliente-direccion"
+                    value={clienteAEditar.direccion}
+                    onChange={(e) =>
+                      setClienteAEditar({ ...clienteAEditar, direccion: e.target.value })
+                    }
+                    style={{ ...inputStyle, width: "100%", fontSize: 13, padding: "8px 10px" }}
+                    placeholder="Dirección principal"
                   />
                 </div>
 

@@ -9,7 +9,6 @@ import {
   Navigation,
   Camera,
   Banknote,
-  BarChart3,
   Building2,
   AlertTriangle,
   MapPin,
@@ -21,18 +20,16 @@ import {
   Building,
   CloudRain,
   MessageSquare,
-  Send,
-  Sparkles,
   ShieldAlert,
-  Image as ImageIcon,
   RotateCcw,
+  CreditCard,
+  Eye,
   Check,
 } from "lucide-react";
-import { Pedido, RendimientoData, UbicacionCoords, NovedadItem, TipoNovedad, TurnoActivoState } from "../types";
+import { Pedido, UbicacionCoords, TipoNovedad } from "../types";
 import {
   Logo,
   StatusPill,
-  Metric,
   TOKENS,
   METODOS,
   shellStyle,
@@ -46,11 +43,9 @@ import {
   dashedBtn,
   metodoBtn,
   cardStyle,
-  cardTitle,
   metaRow,
   emptyStyle,
   fotoRemoveBtn,
-  observacionChip,
   tabsRow,
   tabBtn,
 } from "./Common";
@@ -59,7 +54,6 @@ import {
   agregarTurno,
   agregarEntrega,
   guardarUbicacion,
-  leerLista,
   guardarLista,
   registrarNovedad,
   guardarTurnoActivo,
@@ -70,6 +64,7 @@ import {
 } from "../services/storage";
 import { comprimirImagen } from "../utils/imageCompressor";
 import { calcularEstimacionEntrega, EstimacionRuta } from "../utils/geoUtils";
+import { LiveGPSMap } from "./LiveGPSMap";
 
 interface MensajeroViewProps {
   nombre: string;
@@ -97,7 +92,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   const [iniciandoTurno, setIniciandoTurno] = useState(false);
   const [exigirFotoPunto, setExigirFotoPunto] = useState(false);
 
-  const [clientesDisponibles, setClientesDisponibles] = useState<string[]>([]);
+  const [clientesDisponibles, setClientesDisponibles] = useState<Record<string, { tarifaHora: number, direccion?: string }>>({});
   const [cliente, setCliente] = useState("");
   const [turnoInicioTs, setTurnoInicioTs] = useState<number | null>(null);
   const [fotoPunto, setFotoPunto] = useState<string | null>(null);
@@ -105,12 +100,29 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   const [errorUbicacion, setErrorUbicacion] = useState("");
 
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
-  const [vista, setVista] = useState<"activos" | "historial" | "rendimiento">("activos");
+  const [vista, setVista] = useState<"activos" | "historial">("activos");
   const [formAbierto, setFormAbierto] = useState(false);
   const [destino, setDestino] = useState("");
   const [nota, setNota] = useState("");
   const [metodoPago, setMetodoPago] = useState<string | null>(null);
   const [foto, setFoto] = useState<string | null>(null);
+  const [fotoDatafono, setFotoDatafono] = useState<string | null>(null);
+  const [cantidadPedidos, setCantidadPedidos] = useState<number>(1);
+
+  // Modal para ver fotos ampliadas (Voucher datáfono, foto pedido, foto punto)
+  const [fotoModal, setFotoModal] = useState<{
+    titulo: string;
+    url: string;
+    detalle?: string;
+  } | null>(null);
+
+  // Confirmación al intentar salir con turno activo
+  const [modalConfirmarSalida, setModalConfirmarSalida] = useState(false);
+  const [modalFinTurnoExitoso, setModalFinTurnoExitoso] = useState<{
+    duracionMin: number;
+    cliente: string;
+    entregasTotal: number;
+  } | null>(null);
 
   // Modal / panel de registro de novedades
   const [pedidoNovedadActivo, setPedidoNovedadActivo] = useState<number | null>(null);
@@ -118,13 +130,12 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   const [notaNovedad, setNotaNovedad] = useState("");
   const [guardandoNovedad, setGuardandoNovedad] = useState(false);
 
-  const [rendimiento, setRendimiento] = useState<RendimientoData[]>([]);
-  const [cargandoRendimiento, setCargandoRendimiento] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
   const idRef = useRef(1);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const fotoPuntoInputRef = useRef<HTMLInputElement | null>(null);
+  const fotoDatafonoInputRef = useRef<HTMLInputElement | null>(null);
 
   const hora = (ts: number | null) =>
     ts
@@ -139,8 +150,11 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
 
   // Estimación en vivo de ruta según el destino escrito
   const estimacionRuta: EstimacionRuta = useMemo(() => {
-    return calcularEstimacionEntrega(destino, coords);
-  }, [destino, coords]);
+    const direccionOrigen = cliente && clientesDisponibles[cliente]?.direccion 
+      ? clientesDisponibles[cliente].direccion 
+      : undefined;
+    return calcularEstimacionEntrega(destino, coords, direccionOrigen);
+  }, [destino, coords, cliente, clientesDisponibles]);
 
   // Sincronización en tiempo real con Firebase Firestore
   useEffect(() => {
@@ -172,14 +186,11 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     );
 
     // 3. Suscripción a clientes comerciales registrados
-    const unsubClientes = suscribirObjetoAppData<Record<string, { tarifaHora: number }>>(
+    const unsubClientes = suscribirObjetoAppData<Record<string, { tarifaHora: number, direccion?: string }>>(
       "agilk-clientes",
       (clientesRemotos) => {
         if (clientesRemotos) {
-          const lista = Object.keys(clientesRemotos).filter(
-            (k) => clientesRemotos[k]?.tarifaHora !== undefined
-          );
-          setClientesDisponibles(lista);
+          setClientesDisponibles(clientesRemotos);
         }
       }
     );
@@ -196,8 +207,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       leerClientes(),
       leerConfiguracionFotos(),
     ]);
-    const lista = Object.keys(clientesObj).filter((k) => clientesObj[k]?.tarifaHora !== undefined);
-    setClientesDisponibles(lista);
+    setClientesDisponibles(clientesObj || {});
     setExigirFotoPunto(configFotos.exigirFotoTurno || false);
     setPasoIniciarTurno("cliente");
     setClienteSeleccionadoTemp("");
@@ -217,7 +227,6 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      // Compresión ligera en canvas para evitar uso excesivo de espacio (~30KB)
       const comprimida = await comprimirImagen(file, 640, 0.6);
       setFotoPuntoTemp(comprimida);
       setErrorFotoPunto("");
@@ -289,6 +298,13 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
         fecha: new Date(finTs).toISOString(),
       });
     }
+
+    setModalFinTurnoExitoso({
+      duracionMin,
+      cliente: clienteFinal,
+      entregasTotal: historial.length,
+    });
+
     setReloadTick((t) => t + 1);
   }
 
@@ -296,13 +312,27 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      // Compresión ligera en canvas para pedidos
       const comprimida = await comprimirImagen(file, 640, 0.6);
       setFoto(comprimida);
     } catch {
       const reader = new FileReader();
       reader.onload = () => {
         setFoto(reader.result as string);
+      };
+      reader.readAsDataURL(file);
+    }
+  }
+
+  async function manejarFotoDatafono(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const comprimida = await comprimirImagen(file, 640, 0.6);
+      setFotoDatafono(comprimida);
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setFotoDatafono(reader.result as string);
       };
       reader.readAsDataURL(file);
     }
@@ -315,26 +345,37 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       return;
     }
     if (!destino.trim() || !metodoPago) return;
+    if (cantidadPedidos < 1) return;
+
+    // Validación obligatoria de comprobante si es Datáfono
+    if (metodoPago === "datafono" && !fotoDatafono) {
+      return;
+    }
 
     const ts = Date.now();
-    const nuevoPedido: Pedido = {
-      id: idRef.current++,
-      destino: destino.trim(),
-      nota: nota.trim(),
-      cliente: cliente || "Directo",
-      metodoPago,
-      foto,
-      observacion: null,
-      observacionTs: null,
-      distanciaKm: estimacionRuta.distanciaKm,
-      tiempoEstimadoMin: estimacionRuta.tiempoMin,
-      novedades: [],
-      estado: "saliendo",
-      salidaTs: ts,
-      entregaTs: null,
-    };
+    const nuevosRegistros: Pedido[] = [];
+    
+    for (let i = 0; i < cantidadPedidos; i++) {
+      nuevosRegistros.push({
+        id: idRef.current++,
+        destino: destino.trim() + (cantidadPedidos > 1 ? ` (Pedido ${i + 1}/${cantidadPedidos})` : ""),
+        nota: nota.trim(),
+        cliente: cliente || "Directo",
+        metodoPago,
+        foto,
+        fotoDatafono: metodoPago === "datafono" ? fotoDatafono : null,
+        observacion: null,
+        observacionTs: null,
+        distanciaKm: estimacionRuta.distanciaKm,
+        tiempoEstimadoMin: estimacionRuta.tiempoMin,
+        novedades: [],
+        estado: "saliendo",
+        salidaTs: ts,
+        entregaTs: null,
+      });
+    }
 
-    const nuevosPedidos = [nuevoPedido, ...pedidos];
+    const nuevosPedidos = [...nuevosRegistros, ...pedidos];
     setPedidos(nuevosPedidos);
     await guardarLista(`agilk-pedidos-locales:${nombre}`, nuevosPedidos);
 
@@ -342,6 +383,8 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     setNota("");
     setMetodoPago(null);
     setFoto(null);
+    setFotoDatafono(null);
+    setCantidadPedidos(1);
     setFormAbierto(false);
   }
 
@@ -409,6 +452,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       distanciaKm: pedido.distanciaKm,
       tiempoEstimadoMin: pedido.tiempoEstimadoMin,
       foto: pedido.foto,
+      fotoDatafono: pedido.fotoDatafono,
       nota: pedido.nota,
       novedades: pedido.novedades,
       fecha: new Date(finTs).toISOString(),
@@ -416,7 +460,15 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     setReloadTick((t) => t + 1);
   }
 
-  // Tracking de ubicación en turno activo con salvaguarda
+  function handleLogoutClick() {
+    if (turnoActivo) {
+      setModalConfirmarSalida(true);
+    } else {
+      onLogout();
+    }
+  }
+
+  // Tracking de ubicación en turno activo con optimización para evitar parpadeos
   useEffect(() => {
     if (!turnoActivo || typeof navigator === "undefined" || !navigator.geolocation) {
       if (turnoActivo && (!navigator || !navigator.geolocation)) {
@@ -442,12 +494,18 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       { timeout: 8000 }
     );
 
+    let ultimoEnvioTs = 0;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        const ahora = Date.now();
+        // Limitar llamadas para evitar re-renders excesivos
+        if (ahora - ultimoEnvioTs < 3000) return;
+        ultimoEnvioTs = ahora;
+
         const c: UbicacionCoords = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
-          ts: Date.now(),
+          ts: ahora,
         };
         setCoords(c);
         setErrorUbicacion("");
@@ -466,44 +524,6 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     return () => navigator.geolocation.clearWatch(watchId);
   }, [turnoActivo, nombre]);
 
-  // Carga de rendimiento
-  useEffect(() => {
-    if (vista !== "rendimiento") return;
-    let activo = true;
-    setCargandoRendimiento(true);
-
-    (async () => {
-      const nombres = await leerLista<string>("agilk-mensajeros");
-      if (nombre && !nombres.includes(nombre)) {
-        nombres.push(nombre);
-      }
-      const datos: RendimientoData[] = [];
-      for (const n of nombres) {
-        const turnos = await leerLista<{ duracionMin: number }>(`agilk-turnos:${n}`);
-        const entregas = await leerLista<{ duracionMin: number }>(`agilk-entregas:${n}`);
-        const horas = turnos.reduce((s, t) => s + (t.duracionMin || 0), 0) / 60;
-        const promedioMin = entregas.length
-          ? entregas.reduce((s, e) => s + (e.duracionMin || 0), 0) / entregas.length
-          : 0;
-        datos.push({
-          nombre: n,
-          usuario: n,
-          horas,
-          cantEntregas: entregas.length,
-          promedioMin,
-        });
-      }
-      if (activo) {
-        setRendimiento(datos);
-        setCargandoRendimiento(false);
-      }
-    })();
-
-    return () => {
-      activo = false;
-    };
-  }, [vista, reloadTick, nombre]);
-
   return (
     <div style={shellStyle} id="mensajero-screen">
       <div style={phoneStyle} id="mensajero-card">
@@ -512,7 +532,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
           <Logo size={22} />
           <button
             id="mensajero-logout-btn"
-            onClick={onLogout}
+            onClick={handleLogoutClick}
             style={iconBtn}
             title="Cerrar sesión"
           >
@@ -592,6 +612,13 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
           {turnoActivo && fotoPunto && (
             <div
               id="turno-foto-punto-preview"
+              onClick={() =>
+                setFotoModal({
+                  titulo: "Foto del Punto de Inicio de Turno",
+                  url: fotoPunto,
+                  detalle: `Cliente: ${cliente || "Punto de salida"}`,
+                })
+              }
               style={{
                 marginTop: 12,
                 background: "rgba(255, 255, 255, 0.1)",
@@ -601,7 +628,9 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                 alignItems: "center",
                 gap: 10,
                 border: "1px solid rgba(255, 255, 255, 0.15)",
+                cursor: "pointer",
               }}
+              title="Toca para ampliar foto"
             >
               <img
                 src={fotoPunto}
@@ -619,11 +648,11 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                   Foto del Punto Registrada
                 </div>
                 <div style={{ fontSize: 11, color: "#B7C7EA" }}>
-                  Sede: {cliente || "Punto de salida"}
+                  Sede: {cliente || "Punto de salida"} · Toca para ver
                 </div>
               </div>
               <span style={{ fontSize: 10.5, color: "#4ADE80", fontWeight: 700 }}>
-                ✓ Verificado
+                ✓ Verificada
               </span>
             </div>
           )}
@@ -653,13 +682,13 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                   <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 11.5, color: TOKENS.muted }}>
                     Elige el cliente o establecimiento donde iniciarás tu jornada de domicilios:
                   </div>
-                  {clientesDisponibles.length === 0 ? (
+                  {Object.keys(clientesDisponibles).length === 0 ? (
                     <div style={{ ...emptyStyle, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E" }}>
                       No hay clientes registrados en la plataforma. Solicita al administrador registrar tus clientes para iniciar turno.
                     </div>
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 200, overflowY: "auto" }}>
-                      {clientesDisponibles.map((c) => (
+                      {Object.keys(clientesDisponibles).filter(k => clientesDisponibles[k]?.tarifaHora !== undefined).map((c) => (
                         <button
                           key={c}
                           id={`select-cliente-${c.replace(/\s+/g, "-").toLowerCase()}`}
@@ -749,10 +778,9 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                         <button
                           type="button"
                           onClick={() => setFotoPuntoTemp(null)}
-                          style={{ ...dashedBtn, color: "#DC2626", borderColor: "#FECACA", fontSize: 11.5 }}
+                          style={{ ...dashedBtn, color: "#DC2626", borderColor: "#FCA5A5", fontSize: 11.5 }}
                         >
-                          <X size={12} style={{ marginRight: 4 }} />
-                          Quitar
+                          Eliminar
                         </button>
                       </div>
                     </div>
@@ -763,34 +791,28 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                       onClick={() => fotoPuntoInputRef.current?.click()}
                       style={{
                         ...dashedBtn,
-                        padding: "20px 14px",
-                        flexDirection: "column",
-                        gap: 6,
+                        width: "100%",
                         justifyContent: "center",
-                        alignItems: "center",
+                        padding: "16px",
+                        borderColor: exigirFotoPunto ? TOKENS.blue : TOKENS.line,
                         background: "#fff",
-                        borderColor: TOKENS.blue,
                       }}
                     >
-                      <Camera size={26} color={TOKENS.blue} />
-                      <span style={{ fontWeight: 600, color: TOKENS.blue, fontSize: 13 }}>
-                        Tomar o Subir Fotografía del Punto
-                      </span>
-                      <span style={{ fontSize: 11, color: TOKENS.muted }}>
-                        {exigirFotoPunto ? "Toca para abrir cámara o galería" : "Opcional • Toca para abrir cámara o galería"}
+                      <Camera size={18} style={{ marginRight: 8, color: TOKENS.blue }} />
+                      <span style={{ fontWeight: 600, color: TOKENS.ink }}>
+                        {exigirFotoPunto ? "Tomar foto de la sede / punto *" : "Tomar foto del punto (opcional)"}
                       </span>
                     </button>
                   )}
 
                   {errorFotoPunto && (
-                    <div style={{ fontSize: 11.5, color: "#DC2626", fontWeight: 600 }}>
-                      ⚠️ {errorFotoPunto}
+                    <div style={{ fontSize: 12, color: "#DC2626", fontWeight: 600, textAlign: "center" }}>
+                      {errorFotoPunto}
                     </div>
                   )}
 
                   <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
                     <button
-                      id="volver-a-clientes-btn"
                       type="button"
                       onClick={() => setPasoIniciarTurno("cliente")}
                       style={{ ...dashedBtn, flex: 1, justifyContent: "center" }}
@@ -798,20 +820,18 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                       ← Cambiar cliente
                     </button>
                     <button
-                      id="confirmar-iniciar-turno-btn"
                       type="button"
+                      id="confirmar-inicio-turno-btn"
                       onClick={confirmarInicioTurno}
-                      disabled={(exigirFotoPunto && !fotoPuntoTemp) || iniciandoTurno}
+                      disabled={iniciandoTurno || (exigirFotoPunto && !fotoPuntoTemp)}
                       style={{
-                        ...primaryBtnSm,
-                        flex: 1.5,
+                        ...primaryBtn,
+                        flex: 1,
                         justifyContent: "center",
-                        opacity: (exigirFotoPunto && !fotoPuntoTemp) || iniciandoTurno ? 0.6 : 1,
-                        cursor: (exigirFotoPunto && !fotoPuntoTemp) || iniciandoTurno ? "not-allowed" : "pointer",
+                        opacity: iniciandoTurno || (exigirFotoPunto && !fotoPuntoTemp) ? 0.6 : 1,
                       }}
                     >
-                      <Check size={14} style={{ marginRight: 4 }} />
-                      {iniciandoTurno ? "Iniciando…" : fotoPuntoTemp ? "Confirmar e Iniciar" : "Iniciar Turno"}
+                      {iniciandoTurno ? "Iniciando…" : "Comenzar Turno"}
                     </button>
                   </div>
                 </>
@@ -819,34 +839,10 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
             </div>
           )}
 
+          {/* Mapa GPS en tiempo real estabilizado sin parpadeo */}
           {turnoActivo && (
-            <div
-              id="gps-map-preview"
-              style={{ marginTop: 14, borderRadius: 12, overflow: "hidden", background: "rgba(0,0,0,0.15)" }}
-            >
-              {coords ? (
-                <iframe
-                  id="mensajero-live-gps-iframe"
-                  title="Ubicación en tiempo real"
-                  width="100%"
-                  height="140"
-                  style={{ border: 0, display: "block" }}
-                  loading="lazy"
-                  src={`https://maps.google.com/maps?q=${coords.lat},${coords.lng}&z=16&output=embed`}
-                />
-              ) : (
-                <div
-                  style={{
-                    fontFamily: "'Inter', sans-serif",
-                    fontSize: 12,
-                    color: errorUbicacion ? "#FCA5A5" : "#B7C7EA",
-                    padding: "16px",
-                    textAlign: "center",
-                  }}
-                >
-                  {errorUbicacion || "Obteniendo tu ubicación GPS…"}
-                </div>
-              )}
+            <div id="gps-map-preview" style={{ marginTop: 14 }}>
+              <LiveGPSMap coords={coords} errorUbicacion={errorUbicacion} usuario={nombre} />
             </div>
           )}
         </div>
@@ -869,11 +865,11 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <ShieldAlert size={18} color="#DC2626" />
               <div style={{ fontWeight: 700, fontSize: 13.5, color: "#991B1B" }}>
-                Inicio de Turno Obligatorio
+                Inicio de Turno Requerido
               </div>
             </div>
             <div style={{ fontSize: 12, color: "#7F1D1D", lineHeight: 1.4 }}>
-              Para poder despachar y registrar pedidos, debes primero iniciar tu jornada y tomar la fotografía de comprobante del punto.
+              Para poder despachar y registrar pedidos, inicia tu turno con la sede asignada. Tu sesión se mantendrá abierta continuamente.
             </div>
             <button
               id="iniciar-turno-banner-btn"
@@ -888,7 +884,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
               }}
             >
               <Camera size={15} style={{ marginRight: 6 }} />
-              Iniciar Turno con Foto de Punto
+              Iniciar Turno Ahora
             </button>
           </div>
         )}
@@ -905,7 +901,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
           </button>
         )}
 
-        {/* Formulario nuevo pedido con búsqueda en Maps y cálculo de distancia / tiempo */}
+        {/* Formulario nuevo pedido con búsqueda en Maps y comprobante de datáfono */}
         {formAbierto && (
           <div
             id="register-order-form"
@@ -1039,6 +1035,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
               style={inputStyle}
             />
 
+            {/* Foto opcional del paquete / pedido */}
             <input
               id="order-photo-file-input"
               ref={fileInputRef}
@@ -1078,10 +1075,11 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                 style={dashedBtn}
               >
                 <Camera size={15} style={{ marginRight: 6 }} />
-                Tomar foto del pedido
+                Tomar foto del pedido (opcional)
               </button>
             )}
 
+            {/* Selector de Método de Pago */}
             <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: TOKENS.muted, marginTop: 2 }}>
               Método de pago:
             </div>
@@ -1109,33 +1107,140 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
               })}
             </div>
 
+            {/* Subir Evidencia Obligatoria cuando el pago es Datáfono */}
+            {metodoPago === "datafono" && (
+              <div
+                id="datafono-evidence-box"
+                style={{
+                  background: "#F0FDF4",
+                  border: "1.5px solid #86EFAC",
+                  borderRadius: 10,
+                  padding: 12,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <CreditCard size={16} color="#16A34A" />
+                    <span style={{ fontSize: 12.5, fontWeight: 700, color: "#166534" }}>
+                      Voucher de Datáfono (Obligatorio)
+                    </span>
+                  </div>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, color: "#DC2626" }}>
+                    * Requerido
+                  </span>
+                </div>
+
+                <div style={{ fontSize: 11.5, color: "#15803D" }}>
+                  Al cobrar con datáfono, debes tomar y subir la foto del voucher o comprobante de la transacción.
+                </div>
+
+                <input
+                  id="datafono-voucher-file-input"
+                  ref={fotoDatafonoInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={manejarFotoDatafono}
+                  style={{ display: "none" }}
+                />
+
+                {fotoDatafono ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, background: "#fff", padding: 8, borderRadius: 8, border: "1px solid #BBF7D0" }}>
+                    <img
+                      src={fotoDatafono}
+                      alt="Voucher datáfono"
+                      style={{ width: 55, height: 55, objectFit: "cover", borderRadius: 6, border: "1px solid #86EFAC" }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", display: "flex", alignItems: "center", gap: 4 }}>
+                        <Check size={14} color="#16A34A" /> Voucher Adjunto
+                      </div>
+                      <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          id="retake-datafono-voucher-btn"
+                          onClick={() => fotoDatafonoInputRef.current?.click()}
+                          style={{ fontSize: 11, color: TOKENS.blue, fontWeight: 600, background: "none", border: "none", cursor: "pointer", padding: 0 }}
+                        >
+                          Repetir foto
+                        </button>
+                        <button
+                          type="button"
+                          id="remove-datafono-voucher-btn"
+                          onClick={() => setFotoDatafono(null)}
+                          style={{ fontSize: 11, color: "#DC2626", fontWeight: 600, background: "none", border: "none", cursor: "pointer", padding: 0 }}
+                        >
+                          Eliminar
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    id="take-datafono-voucher-btn"
+                    onClick={() => fotoDatafonoInputRef.current?.click()}
+                    style={{
+                      ...dashedBtn,
+                      background: "#fff",
+                      borderColor: "#16A34A",
+                      color: "#166534",
+                      justifyContent: "center",
+                      padding: "12px",
+                    }}
+                  >
+                    <Camera size={16} style={{ marginRight: 6, color: "#16A34A" }} />
+                    Tomar foto del voucher de datáfono *
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 600, color: TOKENS.ink, marginBottom: 4, display: "block" }}>
+                Cantidad de pedidos (Mismo destino/ruta):
+              </label>
+              <input
+                id="order-cantidad-input"
+                type="number"
+                min="1"
+                value={cantidadPedidos}
+                onChange={(e) => setCantidadPedidos(parseInt(e.target.value) || 1)}
+                style={inputStyle}
+              />
+            </div>
+
             <button
               id="submit-order-saliendo-btn"
               onClick={crearPedido}
-              disabled={!destino.trim() || !metodoPago}
+              disabled={!destino.trim() || !metodoPago || (metodoPago === "datafono" && !fotoDatafono)}
               style={{
                 ...primaryBtnSm,
                 marginTop: 4,
-                opacity: !destino.trim() || !metodoPago ? 0.5 : 1,
+                opacity: !destino.trim() || !metodoPago || (metodoPago === "datafono" && !fotoDatafono) ? 0.5 : 1,
               }}
             >
-              Marcar saliendo ({estimacionRuta.distanciaKm} km)
+              {metodoPago === "datafono" && !fotoDatafono
+                ? "Adjunta el voucher de datáfono para continuar"
+                : `Marcar saliendo (${estimacionRuta.distanciaKm} km)`}
             </button>
           </div>
         )}
 
-        {/* Tabs */}
+        {/* Tabs: Activos e Historial (Rendimiento eliminado a petición) */}
         <div style={tabsRow} id="mensajero-tabs">
           {[
             ["activos", `Activos (${activos.length})`],
             ["historial", `Entregados (${historial.length})`],
-            ["rendimiento", "Rendimiento"],
           ].map(([key, label]) => (
             <button
               key={key}
               id={`tab-${key}`}
               onClick={() => setVista(key as any)}
-              style={tabBtn(vista === key)}
+              style={{ ...tabBtn(vista === key), flex: 1 }}
             >
               {label}
             </button>
@@ -1143,321 +1248,588 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
         </div>
 
         {/* Listado de pedidos activos e historial */}
-        {vista !== "rendimiento" && (
-          <div
-            id="pedidos-list-container"
-            style={{
-              marginTop: 12,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-              paddingBottom: 8,
-            }}
-          >
-            {(vista === "activos" ? activos : historial).length === 0 && (
-              <div style={emptyStyle} id="empty-pedidos-message">
-                {vista === "activos"
-                  ? turnoActivo
-                    ? "Sin pedidos activos en ruta. Registra uno para empezar."
-                    : "Inicia turno para registrar pedidos."
-                  : "Aún no hay entregas registradas en esta sesión."}
-              </div>
-            )}
+        <div
+          id="pedidos-list-container"
+          style={{
+            marginTop: 12,
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+            paddingBottom: 8,
+          }}
+        >
+          {(vista === "activos" ? activos : historial).length === 0 && (
+            <div style={emptyStyle} id="empty-pedidos-message">
+              {vista === "activos"
+                ? turnoActivo
+                  ? "Sin pedidos activos en ruta. Registra uno para empezar."
+                  : "Inicia turno para registrar pedidos."
+                : "Aún no hay entregas registradas en esta sesión."}
+            </div>
+          )}
 
-            {(vista === "activos" ? activos : historial).map((p) => {
-              const MetodoIcon = METODOS.find((m) => m.id === p.metodoPago)?.icon || Banknote;
-              const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.destino)}`;
-              const wazeUrl = `https://waze.com/ul?q=${encodeURIComponent(p.destino)}&navigate=yes`;
+          {(vista === "activos" ? activos : historial).map((p) => {
+            const MetodoIcon = METODOS.find((m) => m.id === p.metodoPago)?.icon || Banknote;
+            const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.destino)}`;
+            const wazeUrl = `https://waze.com/ul?q=${encodeURIComponent(p.destino)}&navigate=yes`;
 
-              return (
-                <div key={p.id} id={`pedido-item-${p.id}`} style={cardStyle}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                    <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                      {p.foto ? (
-                        <img
-                          src={p.foto}
-                          alt="Comprobante"
-                          style={{
-                            width: 46,
-                            height: 46,
-                            borderRadius: 8,
-                            objectFit: "cover",
-                            marginTop: 2,
-                          }}
-                        />
-                      ) : (
-                        <div className="bg-[#123E8F]/10 p-2.5 rounded-lg">
-                          <Package size={20} color={TOKENS.blue} />
-                        </div>
-                      )}
-                      <div>
+            return (
+              <div key={p.id} id={`pedido-item-${p.id}`} style={cardStyle}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                    {p.foto ? (
+                      <img
+                        src={p.foto}
+                        alt="Comprobante"
+                        onClick={() =>
+                          setFotoModal({
+                            titulo: "Foto del Pedido",
+                            url: p.foto!,
+                            detalle: p.destino,
+                          })
+                        }
+                        style={{
+                          width: 46,
+                          height: 46,
+                          borderRadius: 8,
+                          objectFit: "cover",
+                          marginTop: 2,
+                          cursor: "pointer",
+                        }}
+                      />
+                    ) : (
+                      <div className="bg-[#123E8F]/10 p-2.5 rounded-lg">
+                        <Package size={20} color={TOKENS.blue} />
+                      </div>
+                    )}
+                    <div>
+                      <div
+                        style={{
+                          fontFamily: "'Inter', sans-serif",
+                          fontWeight: 600,
+                          fontSize: 14,
+                          color: TOKENS.ink,
+                        }}
+                      >
+                        {p.destino}
+                      </div>
+                      {p.nota && (
                         <div
                           style={{
                             fontFamily: "'Inter', sans-serif",
-                            fontWeight: 600,
-                            fontSize: 14,
-                            color: TOKENS.ink,
+                            fontSize: 12,
+                            color: TOKENS.muted,
+                            marginTop: 2,
                           }}
                         >
-                          {p.destino}
+                          {p.nota}
                         </div>
-                        {p.nota && (
-                          <div
-                            style={{
-                              fontFamily: "'Inter', sans-serif",
-                              fontSize: 12,
-                              color: TOKENS.muted,
-                              marginTop: 2,
-                            }}
-                          >
-                            {p.nota}
-                          </div>
+                      )}
+                      <div style={metaRow}>
+                        <Clock size={11} />
+                        Salió {hora(p.salidaTs)}
+                        {p.entregaTs ? ` · Entregado ${hora(p.entregaTs)}` : ""}
+                        {p.distanciaKm ? ` · ${p.distanciaKm} km (~${p.tiempoEstimadoMin || 15}m)` : ""}
+                      </div>
+                      <div style={metaRow}>
+                        <MetodoIcon size={11} />
+                        {METODOS.find((m) => m.id === p.metodoPago)?.label}
+                        {p.cliente && (
+                          <span style={{ marginLeft: 6, color: TOKENS.blue }}>· {p.cliente}</span>
                         )}
-                        <div style={metaRow}>
-                          <Clock size={11} />
-                          Salió {hora(p.salidaTs)}
-                          {p.entregaTs ? ` · Entregado ${hora(p.entregaTs)}` : ""}
-                          {p.distanciaKm ? ` · ${p.distanciaKm} km (~${p.tiempoEstimadoMin || 15}m)` : ""}
-                        </div>
-                        <div style={metaRow}>
-                          <MetodoIcon size={11} />
-                          {METODOS.find((m) => m.id === p.metodoPago)?.label}
-                          {p.cliente && (
-                            <span style={{ marginLeft: 6, color: TOKENS.blue }}>· {p.cliente}</span>
-                          )}
-                        </div>
                       </div>
                     </div>
-                    <StatusPill estado={p.estado} />
                   </div>
-
-                  {/* Acciones de Navegación GPS en pedidos activos */}
-                  {p.estado === "saliendo" && (
-                    <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
-                      <a
-                        href={mapsUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        id={`nav-maps-btn-${p.id}`}
-                        style={{
-                          flex: 1,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: 4,
-                          padding: "6px 8px",
-                          borderRadius: 6,
-                          background: "#F3F5F9",
-                          border: "1px solid #E5E7EB",
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: TOKENS.ink,
-                          textDecoration: "none",
-                        }}
-                      >
-                        <MapPin size={12} color={TOKENS.blue} /> Google Maps
-                      </a>
-                      <a
-                        href={wazeUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        id={`nav-waze-btn-${p.id}`}
-                        style={{
-                          flex: 1,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: 4,
-                          padding: "6px 8px",
-                          borderRadius: 6,
-                          background: "#F3F5F9",
-                          border: "1px solid #E5E7EB",
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: TOKENS.ink,
-                          textDecoration: "none",
-                        }}
-                      >
-                        <Navigation size={12} color="#0D9488" /> Waze
-                      </a>
-                    </div>
-                  )}
-
-                  {/* Historial de Novedades registradas para este pedido */}
-                  {p.novedades && p.novedades.length > 0 && (
-                    <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: TOKENS.ink, display: "flex", alignItems: "center", gap: 4 }}>
-                        <AlertTriangle size={12} color="#D97706" /> Registro de Novedades:
-                      </div>
-                      {p.novedades.map((nov) => (
-                        <div
-                          key={nov.id}
-                          style={{
-                            background: "#FFFBEB",
-                            border: "1px solid #FDE68A",
-                            borderRadius: 6,
-                            padding: "6px 8px",
-                            fontSize: 11.5,
-                            color: "#92400E",
-                          }}
-                        >
-                          <strong>{nov.label}</strong> · {nov.fechaLegible}
-                          {nov.nota && <div style={{ fontSize: 11, color: "#78350F", marginTop: 2 }}>"{nov.nota}"</div>}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Apartado de Novedades en ruta cuando está saliendo */}
-                  {p.estado === "saliendo" && (
-                    <div
-                      style={{
-                        marginTop: 12,
-                        paddingTop: 10,
-                        borderTop: `1px dashed ${TOKENS.line}`,
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                        <span style={{ fontSize: 11.5, fontWeight: 700, color: TOKENS.ink, display: "flex", alignItems: "center", gap: 4 }}>
-                          <AlertTriangle size={12} color={TOKENS.blue} />
-                          Novedades / Incidencias en Ruta:
-                        </span>
-                        <span style={{ fontSize: 10.5, color: TOKENS.muted }}>
-                          Toca para reportar
-                        </span>
-                      </div>
-
-                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                        {OPCIONES_NOVEDADES.slice(0, 4).map((opc) => {
-                          const Icon = opc.icon;
-                          return (
-                            <button
-                              key={opc.tipo}
-                              id={`btn-novedad-${p.id}-${opc.tipo}`}
-                              type="button"
-                              onClick={() => {
-                                setPedidoNovedadActivo(p.id);
-                                setNovedadSeleccionada(opc);
-                              }}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 6,
-                                padding: "6px 8px",
-                                borderRadius: 6,
-                                background: opc.bg,
-                                border: `1px solid ${opc.color}30`,
-                                color: opc.color,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                cursor: "pointer",
-                                textAlign: "left",
-                              }}
-                            >
-                              <Icon size={13} />
-                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                {opc.label}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                        {OPCIONES_NOVEDADES.slice(4).map((opc) => {
-                          const Icon = opc.icon;
-                          return (
-                            <button
-                              key={opc.tipo}
-                              id={`btn-novedad-${p.id}-${opc.tipo}`}
-                              type="button"
-                              onClick={() => {
-                                setPedidoNovedadActivo(p.id);
-                                setNovedadSeleccionada(opc);
-                              }}
-                              style={{
-                                flex: 1,
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                gap: 4,
-                                padding: "5px 6px",
-                                borderRadius: 6,
-                                background: opc.bg,
-                                border: `1px solid ${opc.color}30`,
-                                color: opc.color,
-                                fontSize: 10.5,
-                                fontWeight: 600,
-                                cursor: "pointer",
-                              }}
-                            >
-                              <Icon size={12} />
-                              <span>{opc.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <button
-                        id={`btn-entregar-${p.id}`}
-                        onClick={() => marcarEntregado(p.id)}
-                        style={{ ...primaryBtnSm, width: "100%", marginTop: 12, padding: "10px", fontSize: 13 }}
-                      >
-                        <CheckCircle2 size={15} style={{ marginRight: 6 }} />
-                        Marcar pedido como entregado
-                      </button>
-                    </div>
-                  )}
+                  <StatusPill estado={p.estado} />
                 </div>
-              );
-            })}
-          </div>
-        )}
 
-        {/* Rendimiento */}
-        {vista === "rendimiento" && (
-          <div
-            id="rendimiento-container"
-            style={{
-              marginTop: 12,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-              paddingBottom: 8,
-            }}
-          >
-            {cargandoRendimiento && <div style={emptyStyle}>Cargando métricas...</div>}
-            {!cargandoRendimiento && rendimiento.length === 0 && (
-              <div style={emptyStyle}>Aún no hay datos de turnos o entregas.</div>
-            )}
-            {!cargandoRendimiento &&
-              rendimiento.map((r) => (
-                <div key={r.nombre} id={`rendimiento-card-${r.nombre}`} style={cardStyle}>
-                  <div style={cardTitle}>
-                    <BarChart3 size={15} color={TOKENS.blue} />
-                    <span>{r.nombre}</span>
-                    {r.nombre === nombre && (
+                {/* Comprobante de Datáfono si aplica */}
+                {p.metodoPago === "datafono" && (
+                  <div style={{ marginTop: 8 }}>
+                    {p.fotoDatafono ? (
+                      <button
+                        type="button"
+                        id={`btn-ver-voucher-${p.id}`}
+                        onClick={() =>
+                          setFotoModal({
+                            titulo: "Comprobante / Voucher de Datáfono",
+                            url: p.fotoDatafono!,
+                            detalle: `Destino: ${p.destino}`,
+                          })
+                        }
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          background: "#F0FDF4",
+                          border: "1px solid #86EFAC",
+                          borderRadius: 6,
+                          padding: "4px 8px",
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: "#166534",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <CreditCard size={13} color="#16A34A" />
+                        <span>Ver Voucher de Datáfono</span>
+                        <Eye size={12} />
+                      </button>
+                    ) : (
                       <span
                         style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                          background: "#FEF2F2",
+                          border: "1px solid #FCA5A5",
+                          borderRadius: 6,
+                          padding: "3px 7px",
                           fontSize: 11,
-                          padding: "2px 6px",
-                          borderRadius: 4,
-                          background: TOKENS.greenBg,
-                          color: TOKENS.green,
+                          color: "#991B1B",
                           fontWeight: 600,
                         }}
                       >
-                        Tú
+                        <AlertTriangle size={11} color="#DC2626" />
+                        Sin comprobante de datáfono
                       </span>
                     )}
                   </div>
-                  <div style={{ display: "flex", gap: 16, marginTop: 10 }}>
-                    <Metric label="Horas trabajadas" valor={`${r.horas.toFixed(1)} h`} />
-                    <Metric label="Entregas" valor={r.cantEntregas} />
-                    <Metric label="Prom. por entrega" valor={`${Math.round(r.promedioMin)} min`} />
+                )}
+
+                {/* Acciones de Navegación GPS en pedidos activos */}
+                {p.estado === "saliendo" && (
+                  <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      id={`nav-maps-btn-${p.id}`}
+                      style={{
+                        flex: 1,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 4,
+                        padding: "6px 8px",
+                        borderRadius: 6,
+                        background: "#F3F5F9",
+                        border: "1px solid #E5E7EB",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: TOKENS.ink,
+                        textDecoration: "none",
+                      }}
+                    >
+                      <MapPin size={12} color={TOKENS.blue} /> Google Maps
+                    </a>
+                    <a
+                      href={wazeUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      id={`nav-waze-btn-${p.id}`}
+                      style={{
+                        flex: 1,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 4,
+                        padding: "6px 8px",
+                        borderRadius: 6,
+                        background: "#F3F5F9",
+                        border: "1px solid #E5E7EB",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: TOKENS.ink,
+                        textDecoration: "none",
+                      }}
+                    >
+                      <Navigation size={12} color="#0D9488" /> Waze
+                    </a>
                   </div>
+                )}
+
+                {/* Historial de Novedades registradas para este pedido */}
+                {p.novedades && p.novedades.length > 0 && (
+                  <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: TOKENS.ink, display: "flex", alignItems: "center", gap: 4 }}>
+                      <AlertTriangle size={12} color="#D97706" /> Registro de Novedades:
+                    </div>
+                    {p.novedades.map((nov) => (
+                      <div
+                        key={nov.id}
+                        style={{
+                          background: "#FFFBEB",
+                          border: "1px solid #FDE68A",
+                          borderRadius: 6,
+                          padding: "6px 8px",
+                          fontSize: 11.5,
+                          color: "#92400E",
+                        }}
+                      >
+                        <strong>{nov.label}</strong> · {nov.fechaLegible}
+                        {nov.nota && <div style={{ fontSize: 11, color: "#78350F", marginTop: 2 }}>"{nov.nota}"</div>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Apartado de Novedades en ruta cuando está saliendo */}
+                {p.estado === "saliendo" && (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      paddingTop: 10,
+                      borderTop: `1px dashed ${TOKENS.line}`,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: TOKENS.ink, display: "flex", alignItems: "center", gap: 4 }}>
+                        <AlertTriangle size={12} color={TOKENS.blue} />
+                        Novedades / Incidencias en Ruta:
+                      </span>
+                      <span style={{ fontSize: 10.5, color: TOKENS.muted }}>
+                        Toca para reportar
+                      </span>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                      {OPCIONES_NOVEDADES.slice(0, 4).map((opc) => {
+                        const Icon = opc.icon;
+                        return (
+                          <button
+                            key={opc.tipo}
+                            id={`btn-novedad-${p.id}-${opc.tipo}`}
+                            type="button"
+                            onClick={() => {
+                              setPedidoNovedadActivo(p.id);
+                              setNovedadSeleccionada(opc);
+                            }}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              padding: "6px 8px",
+                              borderRadius: 6,
+                              background: opc.bg,
+                              border: `1px solid ${opc.color}30`,
+                              color: opc.color,
+                              fontSize: 11,
+                              fontWeight: 600,
+                              cursor: "pointer",
+                              textAlign: "left",
+                            }}
+                          >
+                            <Icon size={13} />
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {opc.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                      {OPCIONES_NOVEDADES.slice(4).map((opc) => {
+                        const Icon = opc.icon;
+                        return (
+                          <button
+                            key={opc.tipo}
+                            id={`btn-novedad-${p.id}-${opc.tipo}`}
+                            type="button"
+                            onClick={() => {
+                              setPedidoNovedadActivo(p.id);
+                              setNovedadSeleccionada(opc);
+                            }}
+                            style={{
+                              flex: 1,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: 4,
+                              padding: "5px 6px",
+                              borderRadius: 6,
+                              background: opc.bg,
+                              border: `1px solid ${opc.color}30`,
+                              color: opc.color,
+                              fontSize: 10.5,
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <Icon size={12} />
+                            <span>{opc.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      id={`btn-entregar-${p.id}`}
+                      onClick={() => marcarEntregado(p.id)}
+                      style={{ ...primaryBtnSm, width: "100%", marginTop: 12, padding: "10px", fontSize: 13 }}
+                    >
+                      <CheckCircle2 size={15} style={{ marginRight: 6 }} />
+                      Marcar pedido como entregado
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* ======================================================== */}
+        {/* MODAL DE CONFIRMACIÓN AL CERRAR SESIÓN CON TURNO ACTIVO  */}
+        {/* ======================================================== */}
+        {modalConfirmarSalida && (
+          <div
+            id="modal-confirmar-salida-overlay"
+            style={{
+              position: "fixed",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: "rgba(15, 23, 42, 0.65)",
+              backdropFilter: "blur(3px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 16,
+              zIndex: 9999,
+            }}
+          >
+            <div
+              id="modal-confirmar-salida-card"
+              style={{
+                background: "#fff",
+                borderRadius: 16,
+                padding: 20,
+                width: "100%",
+                maxWidth: 360,
+                boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ background: "#FEF2F2", color: "#DC2626", padding: 8, borderRadius: 10 }}>
+                  <ShieldAlert size={20} />
                 </div>
-              ))}
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: TOKENS.ink }}>
+                    Tienes un turno activo
+                  </h3>
+                  <span style={{ fontSize: 11.5, color: TOKENS.muted }}>
+                    Sede: {cliente || "Punto de salida"}
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ fontSize: 12.5, color: TOKENS.ink, lineHeight: 1.4 }}>
+                Para cerrar sesión de la aplicación, primero debes finalizar tu turno de manera obligatoria.
+                {activos.length > 0 && " (Debes completar o reportar las entregas activas primero)."}
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                {activos.length === 0 && (
+                  <button
+                    type="button"
+                    id="btn-confirm-finalizar-y-salir"
+                    onClick={async () => {
+                      await finalizarTurno();
+                      setModalConfirmarSalida(false);
+                      onLogout();
+                    }}
+                    style={{
+                      ...primaryBtn,
+                      background: "#DC2626",
+                      borderColor: "#B91C1C",
+                      justifyContent: "center",
+                      padding: "10px",
+                      fontSize: 12,
+                    }}
+                  >
+                    Finalizar turno y cerrar sesión
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  id="btn-cancelar-salida"
+                  onClick={() => setModalConfirmarSalida(false)}
+                  style={{
+                    ...dashedBtn,
+                    justifyContent: "center",
+                    padding: "9px",
+                    fontSize: 12,
+                  }}
+                >
+                  Continuar en la aplicación
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* MODAL DE RESUMEN AL FINALIZAR TURNO                      */}
+        {/* ======================================================== */}
+        {modalFinTurnoExitoso && (
+          <div
+            id="modal-fin-turno-overlay"
+            style={{
+              position: "fixed",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: "rgba(15, 23, 42, 0.65)",
+              backdropFilter: "blur(3px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 16,
+              zIndex: 9999,
+            }}
+          >
+            <div
+              id="modal-fin-turno-card"
+              style={{
+                background: "#fff",
+                borderRadius: 16,
+                padding: 20,
+                width: "100%",
+                maxWidth: 360,
+                textAlign: "center",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+              }}
+            >
+              <div
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: "50%",
+                  background: "#DCFCE7",
+                  color: "#16A34A",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  margin: "0 auto",
+                }}
+              >
+                <CheckCircle2 size={26} />
+              </div>
+
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: TOKENS.ink }}>
+                ¡Turno Finalizado con Éxito!
+              </h3>
+
+              <div style={{ background: "#F8FAFC", padding: 12, borderRadius: 10, border: `1px solid ${TOKENS.line}`, fontSize: 12.5, color: TOKENS.ink }}>
+                <div>Cliente: <strong>{modalFinTurnoExitoso.cliente || "Directo"}</strong></div>
+                <div>Duración: <strong>{(modalFinTurnoExitoso.duracionMin / 60).toFixed(1)} horas</strong> ({modalFinTurnoExitoso.duracionMin} min)</div>
+              </div>
+
+              <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  id="btn-quedarse-en-app"
+                  onClick={() => setModalFinTurnoExitoso(null)}
+                  style={{ ...dashedBtn, flex: 1, justifyContent: "center", padding: "10px" }}
+                >
+                  Nuevo turno
+                </button>
+                <button
+                  type="button"
+                  id="btn-salir-despues-de-turno"
+                  onClick={() => {
+                    setModalFinTurnoExitoso(null);
+                    onLogout();
+                  }}
+                  style={{ ...primaryBtn, flex: 1, justifyContent: "center", padding: "10px" }}
+                >
+                  Cerrar sesión
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* MODAL VISOR DE FOTOGRAFÍAS AMPLIADAS                    */}
+        {/* ======================================================== */}
+        {fotoModal && (
+          <div
+            id="modal-visor-foto-overlay"
+            style={{
+              position: "fixed",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: "rgba(15, 23, 42, 0.8)",
+              backdropFilter: "blur(4px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 16,
+              zIndex: 9999,
+            }}
+            onClick={() => setFotoModal(null)}
+          >
+            <div
+              id="modal-visor-foto-card"
+              style={{
+                background: "#fff",
+                borderRadius: 16,
+                padding: 16,
+                maxWidth: 420,
+                width: "100%",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontSize: 13.5, color: TOKENS.ink }}>
+                  {fotoModal.titulo}
+                </strong>
+                <X size={18} style={{ cursor: "pointer", color: TOKENS.muted }} onClick={() => setFotoModal(null)} />
+              </div>
+
+              {fotoModal.detalle && (
+                <div style={{ fontSize: 11.5, color: TOKENS.muted }}>
+                  {fotoModal.detalle}
+                </div>
+              )}
+
+              <img
+                src={fotoModal.url}
+                alt={fotoModal.titulo}
+                style={{
+                  width: "100%",
+                  maxHeight: 380,
+                  objectFit: "contain",
+                  borderRadius: 8,
+                  border: `1px solid ${TOKENS.line}`,
+                  background: "#000",
+                }}
+              />
+
+              <button
+                type="button"
+                id="cerrar-visor-foto-btn"
+                onClick={() => setFotoModal(null)}
+                style={{ ...dashedBtn, width: "100%", justifyContent: "center", padding: "8px" }}
+              >
+                Cerrar imagen
+              </button>
+            </div>
           </div>
         )}
 

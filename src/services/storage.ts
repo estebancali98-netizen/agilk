@@ -543,7 +543,8 @@ export async function eliminarCliente(nombreCliente: string): Promise<boolean> {
 export async function modificarCliente(
   nombreOriginal: string,
   nuevoNombre: string,
-  nuevaTarifa: number
+  nuevaTarifa: number,
+  nuevaDireccion?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const nomOrig = nombreOriginal.trim();
@@ -566,7 +567,10 @@ export async function modificarCliente(
     if (nomNuevo !== nomOrig) {
       delete clientes[nomOrig];
     }
-    clientes[nomNuevo] = { tarifaHora: nuevaTarifa };
+    clientes[nomNuevo] = { 
+      tarifaHora: nuevaTarifa,
+      direccion: nuevaDireccion?.trim() || undefined
+    };
     await guardarClientes(clientes);
 
     // Si el nombre cambió, migrar referencias en turnos y entregas de todos los mensajeros
@@ -1010,10 +1014,11 @@ export async function purgarFotografiasAntiguas(diasRetencion = 7): Promise<{
       let modEntregas = false;
       const entregasActualizadas = entregas.map((e) => {
         const fechaTs = e.fecha ? new Date(e.fecha).getTime() : 0;
-        if (e.foto && fechaTs > 0 && fechaTs < limiteTs) {
+        if ((e.foto || e.fotoDatafono) && fechaTs > 0 && fechaTs < limiteTs) {
           modEntregas = true;
-          entregasLimpiadas++;
-          return { ...e, foto: null };
+          if (e.foto) entregasLimpiadas++;
+          if (e.fotoDatafono) entregasLimpiadas++;
+          return { ...e, foto: null, fotoDatafono: null };
         }
         return e;
       });
@@ -1025,10 +1030,11 @@ export async function purgarFotografiasAntiguas(diasRetencion = 7): Promise<{
       const pedidos = await leerLista<Pedido>(`agilk-pedidos-locales:${m}`);
       let modPedidos = false;
       const pedidosActualizados = pedidos.map((p) => {
-        if (p.foto && p.salidaTs && p.salidaTs < limiteTs) {
+        if ((p.foto || p.fotoDatafono) && p.salidaTs && p.salidaTs < limiteTs) {
           modPedidos = true;
-          pedidosLimpiados++;
-          return { ...p, foto: null };
+          if (p.foto) pedidosLimpiados++;
+          if (p.fotoDatafono) pedidosLimpiados++;
+          return { ...p, foto: null, fotoDatafono: null };
         }
         return p;
       });
@@ -1090,10 +1096,11 @@ export async function purgarTodasLasFotografias(): Promise<{
       const entregas = await leerLista<EntregaRegistro>(`agilk-entregas:${m}`);
       let modEntregas = false;
       const entregasActualizadas = entregas.map((e) => {
-        if (e.foto) {
+        if (e.foto || e.fotoDatafono) {
           modEntregas = true;
-          entregasLimpiadas++;
-          return { ...e, foto: null };
+          if (e.foto) entregasLimpiadas++;
+          if (e.fotoDatafono) entregasLimpiadas++;
+          return { ...e, foto: null, fotoDatafono: null };
         }
         return e;
       });
@@ -1104,10 +1111,11 @@ export async function purgarTodasLasFotografias(): Promise<{
       const pedidos = await leerLista<Pedido>(`agilk-pedidos-locales:${m}`);
       let modPedidos = false;
       const pedidosActualizados = pedidos.map((p) => {
-        if (p.foto) {
+        if (p.foto || p.fotoDatafono) {
           modPedidos = true;
-          pedidosLimpiados++;
-          return { ...p, foto: null };
+          if (p.foto) pedidosLimpiados++;
+          if (p.fotoDatafono) pedidosLimpiados++;
+          return { ...p, foto: null, fotoDatafono: null };
         }
         return p;
       });
@@ -1166,6 +1174,10 @@ export async function obtenerEstadisticasAlmacenamientoFotos(): Promise<{
           fotosEntregas++;
           totalCaracteres += e.foto.length;
         }
+        if (e.fotoDatafono) {
+          fotosEntregas++;
+          totalCaracteres += e.fotoDatafono.length;
+        }
       }
 
       const pedidos = await leerLista<Pedido>(`agilk-pedidos-locales:${m}`);
@@ -1173,6 +1185,10 @@ export async function obtenerEstadisticasAlmacenamientoFotos(): Promise<{
         if (p.foto) {
           fotosPedidos++;
           totalCaracteres += p.foto.length;
+        }
+        if (p.fotoDatafono) {
+          fotosPedidos++;
+          totalCaracteres += p.fotoDatafono.length;
         }
       }
     }
