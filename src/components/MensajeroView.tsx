@@ -23,8 +23,12 @@ import {
   MessageSquare,
   Send,
   Sparkles,
+  ShieldAlert,
+  Image as ImageIcon,
+  RotateCcw,
+  Check,
 } from "lucide-react";
-import { Pedido, RendimientoData, UbicacionCoords, NovedadItem, TipoNovedad } from "../types";
+import { Pedido, RendimientoData, UbicacionCoords, NovedadItem, TipoNovedad, TurnoActivoState } from "../types";
 import {
   Logo,
   StatusPill,
@@ -58,6 +62,10 @@ import {
   leerLista,
   guardarLista,
   registrarNovedad,
+  guardarTurnoActivo,
+  suscribirTurnoActivo,
+  suscribirListaAppData,
+  suscribirObjetoAppData,
 } from "../services/storage";
 import { calcularEstimacionEntrega, EstimacionRuta } from "../utils/geoUtils";
 
@@ -80,9 +88,16 @@ const OPCIONES_NOVEDADES: { tipo: TipoNovedad; label: string; icon: React.Compon
 export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   const [turnoActivo, setTurnoActivo] = useState(false);
   const [seleccionandoCliente, setSeleccionandoCliente] = useState(false);
+  const [pasoIniciarTurno, setPasoIniciarTurno] = useState<"cliente" | "foto">("cliente");
+  const [clienteSeleccionadoTemp, setClienteSeleccionadoTemp] = useState("");
+  const [fotoPuntoTemp, setFotoPuntoTemp] = useState<string | null>(null);
+  const [errorFotoPunto, setErrorFotoPunto] = useState("");
+  const [iniciandoTurno, setIniciandoTurno] = useState(false);
+
   const [clientesDisponibles, setClientesDisponibles] = useState<string[]>([]);
   const [cliente, setCliente] = useState("");
   const [turnoInicioTs, setTurnoInicioTs] = useState<number | null>(null);
+  const [fotoPunto, setFotoPunto] = useState<string | null>(null);
   const [coords, setCoords] = useState<UbicacionCoords | null>(null);
   const [errorUbicacion, setErrorUbicacion] = useState("");
 
@@ -106,6 +121,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
 
   const idRef = useRef(1);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fotoPuntoInputRef = useRef<HTMLInputElement | null>(null);
 
   const hora = (ts: number | null) =>
     ts
@@ -123,53 +139,139 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     return calcularEstimacionEntrega(destino, coords);
   }, [destino, coords]);
 
-  // Cargar pedidos guardados en sesión de este mensajero
+  // Sincronización en tiempo real con Firebase Firestore
   useEffect(() => {
-    (async () => {
-      const listaGuardada = await leerLista<Pedido>(`agilk-pedidos-locales:${nombre}`);
-      if (listaGuardada && listaGuardada.length > 0) {
-        setPedidos(listaGuardada);
-        const maxId = Math.max(...listaGuardada.map((p) => p.id), 0);
-        idRef.current = maxId + 1;
+    // 1. Suscripción al turno activo del mensajero en Firestore
+    const unsubTurno = suscribirTurnoActivo(nombre, (turnoRemoto) => {
+      if (turnoRemoto && turnoRemoto.activo) {
+        setTurnoActivo(true);
+        setCliente(turnoRemoto.cliente);
+        setTurnoInicioTs(turnoRemoto.inicio);
+        setFotoPunto(turnoRemoto.fotoPunto || null);
+      } else {
+        setTurnoActivo(false);
+        setCliente("");
+        setTurnoInicioTs(null);
+        setFotoPunto(null);
       }
-    })();
-  }, [nombre]);
+    });
 
-  // Guardar estado local de pedidos
-  useEffect(() => {
-    if (pedidos.length > 0) {
-      guardarLista(`agilk-pedidos-locales:${nombre}`, pedidos);
-    }
-  }, [pedidos, nombre]);
+    // 2. Suscripción a pedidos del mensajero en Firestore
+    const unsubPedidos = suscribirListaAppData<Pedido>(
+      `agilk-pedidos-locales:${nombre}`,
+      (listaRemota) => {
+        if (listaRemota && Array.isArray(listaRemota)) {
+          setPedidos(listaRemota);
+          const maxId = Math.max(...listaRemota.map((p) => p.id), 0);
+          idRef.current = Math.max(idRef.current, maxId + 1);
+        }
+      }
+    );
+
+    // 3. Suscripción a clientes comerciales registrados
+    const unsubClientes = suscribirObjetoAppData<Record<string, { tarifaHora: number }>>(
+      "agilk-clientes",
+      (clientesRemotos) => {
+        if (clientesRemotos) {
+          const lista = Object.keys(clientesRemotos).filter(
+            (k) => clientesRemotos[k]?.tarifaHora !== undefined
+          );
+          setClientesDisponibles(lista);
+        }
+      }
+    );
+
+    return () => {
+      unsubTurno();
+      unsubPedidos();
+      unsubClientes();
+    };
+  }, [nombre]);
 
   async function abrirSelectorCliente() {
     const clientesObj = await leerClientes();
     const lista = Object.keys(clientesObj).filter((k) => clientesObj[k]?.tarifaHora !== undefined);
     setClientesDisponibles(lista);
+    setPasoIniciarTurno("cliente");
+    setClienteSeleccionadoTemp("");
+    setFotoPuntoTemp(null);
+    setErrorFotoPunto("");
     setSeleccionandoCliente(true);
   }
 
-  function iniciarTurnoEn(c: string) {
+  function seleccionarClienteParaTurno(c: string) {
+    setClienteSeleccionadoTemp(c);
+    setFotoPuntoTemp(null);
+    setErrorFotoPunto("");
+    setPasoIniciarTurno("foto");
+  }
+
+  function manejarFotoPunto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setFotoPuntoTemp(reader.result as string);
+      setErrorFotoPunto("");
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function confirmarInicioTurno() {
+    if (!clienteSeleccionadoTemp) {
+      setPasoIniciarTurno("cliente");
+      return;
+    }
+    if (!fotoPuntoTemp) {
+      setErrorFotoPunto("Es obligatorio tomar la fotografía del punto / sede para iniciar turno.");
+      return;
+    }
+
+    setIniciandoTurno(true);
     const ts = Date.now();
-    setCliente(c);
+    const clienteAsignado = clienteSeleccionadoTemp;
+    const fotoFinal = fotoPuntoTemp;
+
+    setCliente(clienteAsignado);
     setTurnoInicioTs(ts);
+    setFotoPunto(fotoFinal);
     setTurnoActivo(true);
     setSeleccionandoCliente(false);
+    setPasoIniciarTurno("cliente");
+
+    await guardarTurnoActivo(nombre, {
+      cliente: clienteAsignado,
+      inicio: ts,
+      fotoPunto: fotoFinal,
+      coords: coords || null,
+      activo: true,
+    });
+
+    setIniciandoTurno(false);
   }
 
   async function finalizarTurno() {
     if (activos.length > 0) return;
     const finTs = Date.now();
     const duracionMin = turnoInicioTs ? Math.max(1, Math.round((finTs - turnoInicioTs) / 60000)) : 1;
+    const clienteFinal = cliente;
+    const fotoFinal = fotoPunto;
+
     setTurnoActivo(false);
     setCliente("");
     setTurnoInicioTs(null);
+    setFotoPunto(null);
+
+    await guardarTurnoActivo(nombre, null);
+
     if (turnoInicioTs) {
       await agregarTurno(nombre, {
-        cliente,
+        cliente: clienteFinal,
         inicio: turnoInicioTs,
         fin: finTs,
         duracionMin,
+        fotoPunto: fotoFinal,
+        fecha: new Date(finTs).toISOString(),
       });
     }
     setReloadTick((t) => t + 1);
@@ -185,8 +287,14 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     reader.readAsDataURL(file);
   }
 
-  function crearPedido() {
+  async function crearPedido() {
+    if (!turnoActivo) {
+      setErrorFotoPunto("Debes iniciar turno primero para poder despachar pedidos.");
+      abrirSelectorCliente();
+      return;
+    }
     if (!destino.trim() || !metodoPago) return;
+
     const ts = Date.now();
     const nuevoPedido: Pedido = {
       id: idRef.current++,
@@ -205,7 +313,10 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       entregaTs: null,
     };
 
-    setPedidos((prev) => [nuevoPedido, ...prev]);
+    const nuevosPedidos = [nuevoPedido, ...pedidos];
+    setPedidos(nuevosPedidos);
+    await guardarLista(`agilk-pedidos-locales:${nombre}`, nuevosPedidos);
+
     setDestino("");
     setNota("");
     setMetodoPago(null);
@@ -449,53 +560,222 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                   onClick={abrirSelectorCliente}
                   style={primaryBtnSm}
                 >
+                  <Camera size={13} style={{ marginRight: 5 }} />
                   Inicio turno
                 </button>
               )
             )}
           </div>
 
+          {/* Miniatura de la fotografía del punto durante el turno activo */}
+          {turnoActivo && fotoPunto && (
+            <div
+              id="turno-foto-punto-preview"
+              style={{
+                marginTop: 12,
+                background: "rgba(255, 255, 255, 0.1)",
+                borderRadius: 10,
+                padding: "8px 12px",
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                border: "1px solid rgba(255, 255, 255, 0.15)",
+              }}
+            >
+              <img
+                src={fotoPunto}
+                alt="Foto del punto de inicio"
+                style={{
+                  width: 44,
+                  height: 44,
+                  objectFit: "cover",
+                  borderRadius: 8,
+                  border: "1px solid #fff",
+                }}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "#fff" }}>
+                  Foto del Punto Registrada
+                </div>
+                <div style={{ fontSize: 11, color: "#B7C7EA" }}>
+                  Sede: {cliente || "Punto de salida"}
+                </div>
+              </div>
+              <span style={{ fontSize: 10.5, color: "#4ADE80", fontWeight: 700 }}>
+                ✓ Verificado
+              </span>
+            </div>
+          )}
+
           {!turnoActivo && seleccionandoCliente && (
             <div
               id="cliente-selector-box"
-              style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 8 }}
+              style={{
+                marginTop: 14,
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+                background: "#F8FAFC",
+                padding: 14,
+                borderRadius: 12,
+                border: `1px solid ${TOKENS.line}`,
+              }}
             >
-              <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 12, color: TOKENS.muted, fontWeight: 500 }}>
-                Selecciona el cliente asignado para tu jornada:
-              </div>
-              {clientesDisponibles.length === 0 ? (
-                <div style={{ ...emptyStyle, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E" }}>
-                  No hay clientes registrados en la plataforma. Solicita al administrador registrar tus clientes para iniciar turno.
-                </div>
-              ) : (
-                clientesDisponibles.map((c) => (
+              {pasoIniciarTurno === "cliente" ? (
+                <>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 13, fontWeight: 700, color: TOKENS.ink }}>
+                      Paso 1/2: Selecciona el Cliente
+                    </div>
+                    <span style={{ fontSize: 11, color: TOKENS.blue, fontWeight: 600 }}>Obligatorio</span>
+                  </div>
+                  <div style={{ fontFamily: "'Inter', sans-serif", fontSize: 11.5, color: TOKENS.muted }}>
+                    Elige el cliente o establecimiento donde iniciarás tu jornada de domicilios:
+                  </div>
+                  {clientesDisponibles.length === 0 ? (
+                    <div style={{ ...emptyStyle, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E" }}>
+                      No hay clientes registrados en la plataforma. Solicita al administrador registrar tus clientes para iniciar turno.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 200, overflowY: "auto" }}>
+                      {clientesDisponibles.map((c) => (
+                        <button
+                          key={c}
+                          id={`select-cliente-${c.replace(/\s+/g, "-").toLowerCase()}`}
+                          onClick={() => seleccionarClienteParaTurno(c)}
+                          style={{
+                            ...listBtn,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "10px 14px",
+                            background: "#fff",
+                          }}
+                        >
+                          <span style={{ display: "flex", alignItems: "center" }}>
+                            <Building2 size={14} style={{ marginRight: 8, color: TOKENS.blue }} />
+                            <strong style={{ fontWeight: 600, fontSize: 13 }}>{c}</strong>
+                          </span>
+                          <span style={{ fontSize: 11.5, color: TOKENS.blue, fontWeight: 600 }}>Continuar →</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <button
-                    key={c}
-                    id={`select-cliente-${c.replace(/\s+/g, "-").toLowerCase()}`}
-                    onClick={() => iniciarTurnoEn(c)}
-                    style={{
-                      ...listBtn,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "10px 14px",
-                    }}
+                    id="cancelar-seleccion-cliente-btn"
+                    onClick={() => setSeleccionandoCliente(false)}
+                    style={{ ...dashedBtn, width: "100%", justifyContent: "center", marginTop: 4 }}
                   >
-                    <span style={{ display: "flex", alignItems: "center" }}>
-                      <Building2 size={14} style={{ marginRight: 8, color: TOKENS.blue }} />
-                      <strong style={{ fontWeight: 600 }}>{c}</strong>
-                    </span>
-                    <span style={{ fontSize: 11, color: TOKENS.muted }}>Seleccionar →</span>
+                    Cancelar
                   </button>
-                ))
+                </>
+              ) : (
+                <>
+                  {/* Paso 2: Foto del punto obligatoria */}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                    <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 13, fontWeight: 700, color: TOKENS.ink }}>
+                      Paso 2/2: Fotografía del Punto
+                    </div>
+                    <span style={{ fontSize: 11, background: "#DBEAFE", color: TOKENS.blue, padding: "2px 8px", borderRadius: 12, fontWeight: 700 }}>
+                      📷 Foto requerida
+                    </span>
+                  </div>
+
+                  <div style={{ fontSize: 12, color: TOKENS.muted }}>
+                    Cliente asignado: <strong style={{ color: TOKENS.ink }}>{clienteSeleccionadoTemp}</strong>
+                  </div>
+
+                  <div style={{ fontSize: 11.5, color: TOKENS.ink, background: "#EFF6FF", padding: 10, borderRadius: 8, border: "1px solid #BFDBFE" }}>
+                    Por seguridad y control de turno, debes tomar una fotografía de la sede o punto de partida antes de iniciar.
+                  </div>
+
+                  <input
+                    ref={fotoPuntoInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    style={{ display: "none" }}
+                    onChange={manejarFotoPunto}
+                  />
+
+                  {fotoPuntoTemp ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "center", background: "#fff", padding: 10, borderRadius: 10, border: `1px solid ${TOKENS.line}` }}>
+                      <img
+                        src={fotoPuntoTemp}
+                        alt="Vista previa del punto"
+                        style={{ width: "100%", maxHeight: 180, objectFit: "cover", borderRadius: 8 }}
+                      />
+                      <div style={{ display: "flex", gap: 8, width: "100%" }}>
+                        <button
+                          type="button"
+                          onClick={() => fotoPuntoInputRef.current?.click()}
+                          style={{ ...dashedBtn, flex: 1, justifyContent: "center", fontSize: 11.5 }}
+                        >
+                          <RotateCcw size={12} style={{ marginRight: 4 }} />
+                          Repetir foto
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      id="tomar-foto-punto-btn"
+                      onClick={() => fotoPuntoInputRef.current?.click()}
+                      style={{
+                        ...dashedBtn,
+                        padding: "20px 14px",
+                        flexDirection: "column",
+                        gap: 6,
+                        justifyContent: "center",
+                        alignItems: "center",
+                        background: "#fff",
+                        borderColor: TOKENS.blue,
+                      }}
+                    >
+                      <Camera size={26} color={TOKENS.blue} />
+                      <span style={{ fontWeight: 600, color: TOKENS.blue, fontSize: 13 }}>
+                        Tomar o Subir Fotografía del Punto
+                      </span>
+                      <span style={{ fontSize: 11, color: TOKENS.muted }}>
+                        Toca para abrir cámara o galería
+                      </span>
+                    </button>
+                  )}
+
+                  {errorFotoPunto && (
+                    <div style={{ fontSize: 11.5, color: "#DC2626", fontWeight: 600 }}>
+                      ⚠️ {errorFotoPunto}
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                    <button
+                      id="volver-a-clientes-btn"
+                      type="button"
+                      onClick={() => setPasoIniciarTurno("cliente")}
+                      style={{ ...dashedBtn, flex: 1, justifyContent: "center" }}
+                    >
+                      ← Cambiar cliente
+                    </button>
+                    <button
+                      id="confirmar-iniciar-turno-btn"
+                      type="button"
+                      onClick={confirmarInicioTurno}
+                      disabled={!fotoPuntoTemp || iniciandoTurno}
+                      style={{
+                        ...primaryBtnSm,
+                        flex: 1.5,
+                        justifyContent: "center",
+                        opacity: !fotoPuntoTemp || iniciandoTurno ? 0.6 : 1,
+                        cursor: !fotoPuntoTemp || iniciandoTurno ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      <Check size={14} style={{ marginRight: 4 }} />
+                      {iniciandoTurno ? "Iniciando…" : "Confirmar e Iniciar"}
+                    </button>
+                  </div>
+                </>
               )}
-              <button
-                id="cancelar-seleccion-cliente-btn"
-                onClick={() => setSeleccionandoCliente(false)}
-                style={{ ...dashedBtn, width: "100%", justifyContent: "center", marginTop: 4 }}
-              >
-                Cancelar
-              </button>
             </div>
           )}
 
@@ -531,7 +811,49 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
           )}
         </div>
 
-        {/* Nuevo pedido botón */}
+        {/* Banner de inicio de turno obligatorio cuando no hay turno activo */}
+        {!turnoActivo && !seleccionandoCliente && (
+          <div
+            id="aviso-turno-obligatorio"
+            style={{
+              marginTop: 14,
+              padding: 14,
+              borderRadius: 12,
+              background: "#FEF2F2",
+              border: "1.5px solid #FCA5A5",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <ShieldAlert size={18} color="#DC2626" />
+              <div style={{ fontWeight: 700, fontSize: 13.5, color: "#991B1B" }}>
+                Inicio de Turno Obligatorio
+              </div>
+            </div>
+            <div style={{ fontSize: 12, color: "#7F1D1D", lineHeight: 1.4 }}>
+              Para poder despachar y registrar pedidos, debes primero iniciar tu jornada y tomar la fotografía de comprobante del punto.
+            </div>
+            <button
+              id="iniciar-turno-banner-btn"
+              onClick={abrirSelectorCliente}
+              style={{
+                ...primaryBtn,
+                background: "#DC2626",
+                borderColor: "#B91C1C",
+                justifyContent: "center",
+                fontSize: 13,
+                padding: "10px 14px",
+              }}
+            >
+              <Camera size={15} style={{ marginRight: 6 }} />
+              Iniciar Turno con Foto de Punto
+            </button>
+          </div>
+        )}
+
+        {/* Nuevo pedido botón (sólo habilitado con turno activo) */}
         {turnoActivo && !formAbierto && (
           <button
             id="open-register-order-btn"

@@ -17,9 +17,10 @@ import {
   ConfiguracionNotificaciones,
   NovedadItem,
   TipoNovedad,
+  TurnoActivoState,
 } from "../types";
 import { db, auth } from "../firebase";
-import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc, collection, onSnapshot, query, Unsubscribe } from "firebase/firestore";
 
 // Tipo de operaciones Firestore para trazabilidad
 export enum OperationType {
@@ -261,6 +262,184 @@ export async function leerClientes(): Promise<Record<string, Cliente>> {
 
 export async function guardarClientes(obj: Record<string, Cliente>): Promise<boolean> {
   return guardarObjeto("agilk-clientes", obj);
+}
+
+// --------------------------------------------------------
+// TURNOS ACTIVOS EN TIEMPO REAL (Firebase Firestore)
+// --------------------------------------------------------
+export async function guardarTurnoActivo(
+  usuario: string,
+  turno: Omit<TurnoActivoState, "usuario" | "actualizadoTs"> | null
+): Promise<boolean> {
+  const docId = sanitizarDocId(usuario);
+  if (!turno) {
+    // Cerrar turno activo
+    await storageAdapter.set(`agilk-turno-activo:${usuario}`, JSON.stringify(null));
+    try {
+      const docRef = doc(db, "turnos_activos", docId);
+      await setDoc(docRef, { usuario, activo: false, finTs: Date.now(), actualizadoTs: Date.now() }, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `turnos_activos/${usuario}`);
+    }
+    return true;
+  }
+
+  const turnoData: TurnoActivoState = {
+    ...turno,
+    usuario,
+    activo: true,
+    actualizadoTs: Date.now(),
+  };
+
+  await storageAdapter.set(`agilk-turno-activo:${usuario}`, JSON.stringify(turnoData));
+
+  try {
+    const docRef = doc(db, "turnos_activos", docId);
+    await setDoc(docRef, turnoData, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `turnos_activos/${usuario}`);
+  }
+
+  return true;
+}
+
+export async function leerTurnoActivo(usuario: string): Promise<TurnoActivoState | null> {
+  try {
+    const docId = sanitizarDocId(usuario);
+    const docRef = doc(db, "turnos_activos", docId);
+    const snap = await getDoc(docRef);
+    if (snap.exists()) {
+      const data = snap.data() as TurnoActivoState;
+      if (data && data.activo) {
+        await storageAdapter.set(`agilk-turno-activo:${usuario}`, JSON.stringify(data));
+        return data;
+      } else {
+        await storageAdapter.set(`agilk-turno-activo:${usuario}`, JSON.stringify(null));
+        return null;
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `turnos_activos/${usuario}`);
+  }
+
+  try {
+    const local = await storageAdapter.get(`agilk-turno-activo:${usuario}`);
+    return local ? JSON.parse(local.value) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function suscribirTurnoActivo(
+  usuario: string,
+  callback: (turno: TurnoActivoState | null) => void
+): () => void {
+  try {
+    const docId = sanitizarDocId(usuario);
+    const docRef = doc(db, "turnos_activos", docId);
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as TurnoActivoState;
+          if (data && data.activo) {
+            storageAdapter.set(`agilk-turno-activo:${usuario}`, JSON.stringify(data));
+            callback(data);
+          } else {
+            storageAdapter.set(`agilk-turno-activo:${usuario}`, JSON.stringify(null));
+            callback(null);
+          }
+        } else {
+          callback(null);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, `turnos_activos/${usuario}`);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export function suscribirTurnosActivosTodos(
+  callback: (turnos: { usuario: string; turno: TurnoActivoState }[]) => void
+): () => void {
+  try {
+    const colRef = collection(db, "turnos_activos");
+    return onSnapshot(
+      colRef,
+      (snap) => {
+        const resultado: { usuario: string; turno: TurnoActivoState }[] = [];
+        snap.forEach((d) => {
+          const t = d.data() as TurnoActivoState;
+          if (t && t.activo && t.usuario) {
+            resultado.push({ usuario: t.usuario, turno: t });
+          }
+        });
+        callback(resultado);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, "turnos_activos");
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+// Suscripción reactiva a cualquier lista en app_data (ej. agilk-pedidos-locales:usuario, agilk-novedades, etc.)
+export function suscribirListaAppData<T = any>(
+  clave: string,
+  callback: (lista: T[]) => void
+): () => void {
+  try {
+    const docId = sanitizarDocId(clave);
+    const docRef = doc(db, "app_data", docId);
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          const cloudData = snap.data();
+          const lista = (cloudData?.lista as T[]) || [];
+          storageAdapter.set(clave, JSON.stringify(lista));
+          callback(lista);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, `app_data/${clave}`);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+// Suscripción reactiva a cualquier objeto en app_data
+export function suscribirObjetoAppData<T = any>(
+  clave: string,
+  callback: (obj: T) => void
+): () => void {
+  try {
+    const docId = sanitizarDocId(clave);
+    const docRef = doc(db, "app_data", docId);
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          const cloudData = snap.data();
+          const obj = (cloudData?.data as T) || (cloudData as unknown as T);
+          storageAdapter.set(clave, JSON.stringify(obj));
+          callback(obj);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, `app_data/${clave}`);
+      }
+    );
+  } catch {
+    return () => {};
+  }
 }
 
 // --------------------------------------------------------

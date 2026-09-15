@@ -21,6 +21,18 @@ export interface TurnoRegistro {
   inicio: number;
   fin: number;
   duracionMin: number;
+  fotoPunto?: string | null;
+  fecha?: string;
+}
+
+export interface TurnoActivoState {
+  usuario: string;
+  cliente: string;
+  inicio: number;
+  fotoPunto?: string | null;
+  coords?: UbicacionCoords | null;
+  activo: boolean;
+  actualizadoTs: number;
 }
 
 export interface EntregaRegistro {

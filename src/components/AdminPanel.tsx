@@ -48,6 +48,7 @@ import {
   DashboardMetricsData,
   NotificacionItem,
   ConfiguracionNotificaciones,
+  TurnoActivoState,
 } from "../types";
 import { AdminDashboardCharts } from "./AdminDashboardCharts";
 import { ModalReportePDF } from "./ModalReportePDF";
@@ -108,6 +109,7 @@ import {
   verificarYNotificarLimitesHoras,
   crearNotificacionPrueba,
   CONFIG_NOTIFICACIONES_DEFAULT,
+  suscribirTurnosActivosTodos,
 } from "../services/storage";
 
 interface AdminPanelProps {
@@ -202,8 +204,10 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   const [pagoFechaInicio, setPagoFechaInicio] = useState<string>("");
   const [pagoFechaFin, setPagoFechaFin] = useState<string>("");
 
-  // Ubicaciones
+  // Ubicaciones y Turnos Activos en Tiempo Real
   const [ubicaciones, setUbicaciones] = useState<{ usuario: string; loc: UbicacionCoords | null }[]>([]);
+  const [turnosActivos, setTurnosActivos] = useState<{ usuario: string; turno: TurnoActivoState }[]>([]);
+  const [fotoPuntoModal, setFotoPuntoModal] = useState<{ usuario: string; cliente: string; foto: string } | null>(null);
 
   // Rendimiento
   const [rendimiento, setRendimiento] = useState<RendimientoData[]>([]);
@@ -374,6 +378,14 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
       cargarDashboard();
     }
   }, [tab, tick, pagoFechaInicio, pagoFechaFin]);
+
+  useEffect(() => {
+    // Sincronización en tiempo real con Firebase Firestore para turnos activos
+    const unsubTurnos = suscribirTurnosActivosTodos((lista) => {
+      setTurnosActivos(lista);
+    });
+    return () => unsubTurnos();
+  }, []);
 
   useEffect(() => {
     if (tab !== "ubicaciones") return;
@@ -2569,17 +2581,135 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
         )}
 
         {/* ======================================================== */}
-        {/* PESTAÑA: MAPA / UBICACIONES */}
+        {/* PESTAÑA: MAPA / UBICACIONES Y TURNOS EN TIEMPO REAL */}
         {/* ======================================================== */}
         {tab === "ubicaciones" && (
-          <div id="tab-content-ubicaciones" style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div id="tab-content-ubicaciones" style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 14 }}>
+            {/* Panel de Turnos Activos en Tiempo Real con Fotografía de Punto */}
+            <div
+              id="admin-turnos-activos-panel"
+              style={{
+                ...cardStyle,
+                background: "#FAFBFD",
+                border: "1.5px solid #BFDBFE",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ width: 10, height: 10, borderRadius: "50%", background: "#22C55E", animation: "pulse 2s infinite" }} />
+                  <span style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 14, color: TOKENS.ink }}>
+                    Turnos Activos en Tiempo Real (Firebase)
+                  </span>
+                </div>
+                <span
+                  style={{
+                    background: turnosActivos.length > 0 ? "#DCFCE7" : "#F1F5F9",
+                    color: turnosActivos.length > 0 ? "#15803D" : TOKENS.muted,
+                    padding: "3px 10px",
+                    borderRadius: 12,
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  {turnosActivos.length} {turnosActivos.length === 1 ? "mensajero en turno" : "mensajeros en turno"}
+                </span>
+              </div>
+
+              {turnosActivos.length === 0 ? (
+                <div style={{ ...emptyStyle, padding: "16px", background: "#fff", border: `1px dashed ${TOKENS.line}` }}>
+                  No hay ningún mensajero con turno activo en este momento.
+                </div>
+              ) : (
+                <div className={modoAncho ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3" : "flex flex-col gap-3"}>
+                  {turnosActivos.map(({ usuario, turno }) => (
+                    <div
+                      key={usuario}
+                      id={`turno-activo-card-${usuario}`}
+                      style={{
+                        background: "#fff",
+                        border: `1px solid ${TOKENS.line}`,
+                        borderRadius: 10,
+                        padding: 12,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                        boxShadow: "0 1px 3px rgba(0,0,0,0.04)",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 13.5, color: TOKENS.ink }}>
+                            @{usuario}
+                          </div>
+                          <div style={{ fontSize: 12, color: TOKENS.blue, fontWeight: 600 }}>
+                            Cliente: {turno.cliente || "Directo"}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: 11, color: TOKENS.muted }}>
+                          Inició {tiempoDesde(turno.inicio)}
+                        </span>
+                      </div>
+
+                      {/* Fotografía de comprobante del punto */}
+                      {turno.fotoPunto ? (
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 10,
+                            background: "#F8FAFC",
+                            padding: 8,
+                            borderRadius: 8,
+                            border: "1px solid #E2E8F0",
+                            cursor: "pointer",
+                          }}
+                          onClick={() =>
+                            setFotoPuntoModal({
+                              usuario,
+                              cliente: turno.cliente,
+                              foto: turno.fotoPunto!,
+                            })
+                          }
+                          title="Clic para ver fotografía ampliada"
+                        >
+                          <img
+                            src={turno.fotoPunto}
+                            alt={`Foto del punto de ${usuario}`}
+                            style={{
+                              width: 48,
+                              height: 48,
+                              objectFit: "cover",
+                              borderRadius: 6,
+                              border: "1px solid #CBD5E1",
+                            }}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontSize: 11.5, fontWeight: 600, color: TOKENS.ink }}>
+                              📷 Foto de Punto
+                            </div>
+                            <div style={{ fontSize: 10.5, color: TOKENS.blue, fontWeight: 500 }}>
+                              Ver comprobante →
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 11, color: TOKENS.muted, fontStyle: "italic" }}>
+                          Sin foto registrada
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               id="refresh-map-btn"
               onClick={cargarUbicaciones}
               style={{ ...dashedBtn, width: "100%", justifyContent: "center" }}
             >
               <RefreshCw size={13} style={{ marginRight: 6 }} />
-              Actualizar mapa · Se refresca automáticamente cada 20s
+              Actualizar mapa GPS · Se refresca automáticamente cada 20s
             </button>
 
             {cargando && <div style={emptyStyle}>Cargando coordenadas…</div>}
@@ -2640,6 +2770,76 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                     )}
                   </div>
                 ))}
+              </div>
+            )}
+
+            {/* Modal para ver fotografía del punto ampliada */}
+            {fotoPuntoModal && (
+              <div
+                id="foto-punto-modal-overlay"
+                style={{
+                  position: "fixed",
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  backgroundColor: "rgba(15, 23, 42, 0.75)",
+                  backdropFilter: "blur(4px)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  zIndex: 9999,
+                  padding: 16,
+                }}
+                onClick={() => setFotoPuntoModal(null)}
+              >
+                <div
+                  id="foto-punto-modal-card"
+                  style={{
+                    background: "#fff",
+                    borderRadius: 16,
+                    padding: 20,
+                    maxWidth: 480,
+                    width: "100%",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 12,
+                    boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.2)",
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: 16, color: TOKENS.ink }}>
+                        Fotografía de Punto de Inicio
+                      </div>
+                      <div style={{ fontSize: 12, color: TOKENS.muted }}>
+                        Mensajero: <strong>@{fotoPuntoModal.usuario}</strong> · Sede: <strong>{fotoPuntoModal.cliente}</strong>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setFotoPuntoModal(null)}
+                      style={{ ...iconBtn, padding: 6 }}
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+
+                  <div style={{ borderRadius: 12, overflow: "hidden", border: `1px solid ${TOKENS.line}`, background: "#000" }}>
+                    <img
+                      src={fotoPuntoModal.foto}
+                      alt={`Foto del punto de ${fotoPuntoModal.usuario}`}
+                      style={{ width: "100%", maxHeight: 380, objectFit: "contain", display: "block" }}
+                    />
+                  </div>
+
+                  <button
+                    onClick={() => setFotoPuntoModal(null)}
+                    style={{ ...primaryBtnSm, justifyContent: "center" }}
+                  >
+                    Cerrar
+                  </button>
+                </div>
               </div>
             )}
           </div>
