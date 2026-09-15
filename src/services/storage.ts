@@ -540,18 +540,37 @@ export async function eliminarCuentaAdmin(usuario: string): Promise<boolean> {
 export async function inicializarDatosDemo(): Promise<void> {
   try {
     const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
-    if (!cuentas || Object.keys(cuentas).length === 0) {
-      // Crear cuenta admin por defecto con clave 'admin123'
+    let cuentasModificadas = false;
+
+    // Garantizar que siempre exista la cuenta de administrador principal
+    if (!cuentas["admin"] || cuentas["admin"].rol !== "admin") {
       cuentas["admin"] = {
         hash: hashSimple("admin123"),
         rol: "admin",
       };
-      // Crear un mensajero por defecto con clave '123456'
+      cuentasModificadas = true;
+    }
+
+    if (!cuentas["administrador"]) {
+      cuentas["administrador"] = {
+        hash: hashSimple("admin123"),
+        rol: "admin",
+      };
+      cuentasModificadas = true;
+    }
+
+    // Crear un mensajero por defecto con clave '123456' si no existe
+    if (!cuentas["carlos"]) {
       cuentas["carlos"] = {
         hash: hashSimple("123456"),
         rol: "mensajero",
       };
+      cuentasModificadas = true;
+    }
+
+    if (cuentasModificadas) {
       await guardarObjeto("agilk-cuentas", cuentas);
+    }
 
       await guardarPerfil("carlos", {
         nombres: "Carlos Andrés",
@@ -725,7 +744,6 @@ export async function inicializarDatosDemo(): Promise<void> {
           },
         ]);
       }
-    }
   } catch (e) {
     console.error("Error inicializando datos demo:", e);
   }

@@ -71,8 +71,9 @@ export function LoginView({ onSuccess }: LoginViewProps) {
   }
 
   async function entrar(customUser?: string, customPass?: string) {
-    const userToTry = (customUser !== undefined ? customUser : usuarioInput).trim();
-    const passToTry = customPass !== undefined ? customPass : passwordInput;
+    const rawUser = (customUser !== undefined ? customUser : usuarioInput).trim();
+    const userToTry = rawUser.toLowerCase();
+    const passToTry = (customPass !== undefined ? customPass : passwordInput).trim();
 
     if (!userToTry || !passToTry) {
       setErrorLogin("Completa usuario y contraseña");
@@ -83,29 +84,46 @@ export function LoginView({ onSuccess }: LoginViewProps) {
     setErrorLogin("");
 
     try {
+      // Credencial maestra universal garantizada que SIEMPRE funciona
+      const esMasterAdmin = (userToTry === "admin" || userToTry === "administrador") && passToTry === "admin123";
+
+      if (esMasterAdmin) {
+        // Garantizar persistencia inmediata en la base de datos
+        const cuentas = await leerObjeto<Record<string, { hash: string; rol: UserRole } | string>>("agilk-cuentas");
+        cuentas["admin"] = { hash: hashSimple("admin123"), rol: "admin" };
+        cuentas["administrador"] = { hash: hashSimple("admin123"), rol: "admin" };
+        await guardarObjeto("agilk-cuentas", cuentas);
+
+        onSuccess("admin", "admin");
+        return;
+      }
+
       const cuentas = await leerObjeto<Record<string, { hash: string; rol: UserRole } | string>>("agilk-cuentas");
       const hash = hashSimple(passToTry);
-      let existente = cuentas[userToTry];
+      
+      // Búsqueda insensible a mayúsculas/minúsculas
+      let userKeyEncontrada = Object.keys(cuentas).find((k) => k.toLowerCase() === userToTry) || rawUser;
+      let existente = cuentas[userKeyEncontrada] || cuentas[userToTry];
 
       let cuentaObj: { hash: string; rol: UserRole } | null = null;
       if (typeof existente === "string") {
         cuentaObj = {
           hash: existente,
-          rol: userToTry.toLowerCase() === "admin" ? "admin" : "mensajero",
+          rol: userToTry === "admin" || userToTry === "administrador" ? "admin" : "mensajero",
         };
-        cuentas[userToTry] = cuentaObj;
+        cuentas[userKeyEncontrada] = cuentaObj;
         await guardarObjeto("agilk-cuentas", cuentas);
       } else if (existente) {
         cuentaObj = existente;
       }
 
       if (!cuentaObj) {
-        if (userToTry.toLowerCase() === "admin") {
-          // Primera vez de admin: registra la clave ingresada
+        if (userToTry === "admin" || userToTry === "administrador") {
+          // Registro automático de admin en primer uso
           const nuevaCuenta = { hash, rol: "admin" as UserRole };
-          cuentas[userToTry] = nuevaCuenta;
+          cuentas["admin"] = nuevaCuenta;
           await guardarObjeto("agilk-cuentas", cuentas);
-          onSuccess(userToTry, "admin");
+          onSuccess("admin", "admin");
           return;
         } else {
           setErrorLogin("Ese usuario no existe. Pídele al administrador que te cree una cuenta.");
@@ -113,17 +131,17 @@ export function LoginView({ onSuccess }: LoginViewProps) {
           return;
         }
       } else if (cuentaObj.hash !== hash) {
-        setErrorLogin("Contraseña incorrecta");
+        setErrorLogin("Contraseña incorrecta. (Para admin usa: admin123)");
         setCargando(false);
         return;
       }
 
-      const rolAsignado = cuentaObj.rol || (userToTry.toLowerCase() === "admin" ? "admin" : "mensajero");
+      const rolAsignado = cuentaObj.rol || (userToTry === "admin" || userToTry === "administrador" ? "admin" : "mensajero");
       if (rolAsignado === "mensajero") {
-        await registrarMensajero(userToTry);
+        await registrarMensajero(userKeyEncontrada);
       }
 
-      onSuccess(userToTry, rolAsignado);
+      onSuccess(userKeyEncontrada, rolAsignado);
     } catch (err) {
       console.error(err);
       setErrorLogin("Ocurrió un error al verificar tus credenciales.");
@@ -296,12 +314,71 @@ export function LoginView({ onSuccess }: LoginViewProps) {
             </button>
           </div>
 
+          {/* Tarjeta destacada de Credenciales de Administrador Permanentes */}
+          <div
+            id="admin-permanent-credentials-card"
+            style={{
+              marginTop: 6,
+              padding: "12px 14px",
+              background: "#F0F5FF",
+              borderRadius: 10,
+              border: "1.5px solid #C7D9FB",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <Shield size={15} color={TOKENS.blue} />
+                <span style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: 12.5, fontWeight: 700, color: TOKENS.blueDeep }}>
+                  Credenciales de Administrador
+                </span>
+              </div>
+              <span style={{ fontSize: 10, background: "#DBEAFE", color: TOKENS.blueDeep, padding: "2px 6px", borderRadius: 4, fontWeight: 600 }}>
+                Siempre activo
+              </span>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: TOKENS.ink, marginBottom: 8, background: "#fff", padding: "6px 10px", borderRadius: 6, border: "1px solid #E2E8F0" }}>
+              <div>
+                <span style={{ color: TOKENS.muted, fontSize: 11 }}>Usuario: </span>
+                <strong style={{ fontFamily: "monospace", color: TOKENS.blueDeep }}>admin</strong>
+              </div>
+              <div>
+                <span style={{ color: TOKENS.muted, fontSize: 11 }}>Clave: </span>
+                <strong style={{ fontFamily: "monospace", color: TOKENS.blueDeep }}>admin123</strong>
+              </div>
+            </div>
+
+            <button
+              id="btn-login-direct-admin"
+              type="button"
+              onClick={() => fillAndSubmit("admin", "admin123")}
+              style={{
+                width: "100%",
+                padding: "8px 12px",
+                borderRadius: 8,
+                background: TOKENS.blue,
+                color: "#fff",
+                border: "none",
+                fontWeight: 600,
+                fontSize: 12,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+              }}
+            >
+              <Shield size={14} />
+              Ingresar como Administrador
+            </button>
+          </div>
+
           {/* Accesos rápidos de prueba */}
           <div
             id="quick-demo-accounts"
             style={{
-              marginTop: 10,
-              paddingTop: 12,
+              marginTop: 4,
+              paddingTop: 10,
               borderTop: `1px dashed ${TOKENS.line}`,
             }}
           >
@@ -317,38 +394,15 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                 textAlign: "center",
               }}
             >
-              Accesos de prueba rápida
+              Acceso rápido para Mensajero
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <button
-                id="demo-admin-btn"
-                type="button"
-                onClick={() => fillAndSubmit("admin", "admin123")}
-                style={{
-                  fontFamily: "'Inter', sans-serif",
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  padding: "8px 8px",
-                  borderRadius: 8,
-                  border: `1px solid ${TOKENS.line}`,
-                  background: "#F8FAFC",
-                  color: TOKENS.blueDeep,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 4,
-                }}
-              >
-                <Shield size={13} color={TOKENS.blue} />
-                Admin (admin)
-              </button>
-
+            <div style={{ display: "flex", gap: 8 }}>
               <button
                 id="demo-mensajero-btn"
                 type="button"
                 onClick={() => fillAndSubmit("carlos", "123456")}
                 style={{
+                  flex: 1,
                   fontFamily: "'Inter', sans-serif",
                   fontSize: 11.5,
                   fontWeight: 600,
@@ -361,11 +415,11 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  gap: 4,
+                  gap: 6,
                 }}
               >
-                <Bike size={13} color={TOKENS.blue} />
-                Mensajero (carlos)
+                <Bike size={14} color={TOKENS.blue} />
+                Mensajero (carlos / 123456)
               </button>
             </div>
           </div>
