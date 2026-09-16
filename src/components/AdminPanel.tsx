@@ -45,6 +45,7 @@ import {
   PagoUsuarioClienteDetalle,
   UbicacionCoords,
   TurnoRegistro,
+  EntregaRegistro,
   DashboardMetricsData,
   NotificacionItem,
   ConfiguracionNotificaciones,
@@ -258,13 +259,26 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
 
     for (const u of usuarios) {
       const perfil = await leerPerfil(u);
-      const todosTurnos = await leerLista<TurnoRegistro>(`agilk-turnos:${u}`);
+      const [todosTurnos, todasEntregas] = await Promise.all([
+        leerLista<TurnoRegistro>(`agilk-turnos:${u}`),
+        leerLista<EntregaRegistro>(`agilk-entregas:${u}`),
+      ]);
 
       // Filtrar turnos según rango de fechas en calendario si están configuradas
       const turnos = todosTurnos.filter((t) => {
         if (!fInicio && !fFin) return true;
         const ts = t.inicio || t.fin || 0;
         return ts >= inicioMs && ts <= finMs;
+      });
+
+      // Filtrar entregas según rango de fechas
+      const entregas = todasEntregas.filter((e) => {
+        if (!fInicio && !fFin) return true;
+        if (!e.fecha) return true;
+        const fechaE = e.fecha.slice(0, 10);
+        if (fInicio && fechaE < fInicio) return false;
+        if (fFin && fechaE > fFin) return false;
+        return true;
       });
 
       // Agrupar turnos por cliente
@@ -277,11 +291,29 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
         turnosPorCliente[clienteNom].push(t);
       }
 
+      // Agrupar entregas por cliente
+      const entregasPorCliente: Record<string, EntregaRegistro[]> = {};
+      for (const e of entregas) {
+        const clienteNom = (e.cliente || "Sin cliente").trim();
+        if (!entregasPorCliente[clienteNom]) {
+          entregasPorCliente[clienteNom] = [];
+        }
+        entregasPorCliente[clienteNom].push(e);
+      }
+
+      const clientesNombresUnicos = new Set([
+        ...Object.keys(turnosPorCliente),
+        ...Object.keys(entregasPorCliente),
+      ]);
+
       const clientesDetalle: PagoUsuarioClienteDetalle[] = [];
       let totalHoras = 0;
       let totalMonto = 0;
 
-      for (const [nomCliente, turnosDelCliente] of Object.entries(turnosPorCliente)) {
+      for (const nomCliente of clientesNombresUnicos) {
+        const turnosDelCliente = turnosPorCliente[nomCliente] || [];
+        const entregasDelCliente = entregasPorCliente[nomCliente] || [];
+
         const minutosTotales = turnosDelCliente.reduce((acc, t) => acc + (t.duracionMin || 0), 0);
         const horas = minutosTotales / 60;
         const tarifa = clientesObj[nomCliente]?.tarifaHora || 0;
@@ -297,6 +329,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
           monto,
           turnosCount: turnosDelCliente.length,
           turnos: turnosDelCliente,
+          entregas: entregasDelCliente,
         });
       }
 
@@ -345,6 +378,10 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     } finally {
       setCargandoDashboard(false);
     }
+  }
+
+  async function cargarRendimiento() {
+    await cargarDashboard();
   }
 
   useEffect(() => {
@@ -3182,6 +3219,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
           mensajeros={mensajeros}
           mensajeroInicial={mensajeroReporteSeleccionado}
           clientes={clientes}
+          fechaInicioInicial={pagoFechaInicio}
+          fechaFinInicial={pagoFechaFin}
         />
 
         {/* ======================================================== */}

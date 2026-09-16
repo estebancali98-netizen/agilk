@@ -115,6 +115,7 @@ export interface PagoUsuarioClienteDetalle {
   monto: number;
   turnosCount: number;
   turnos: TurnoRegistro[];
+  entregas?: EntregaRegistro[];
 }
 
 export interface PagoUsuarioData {

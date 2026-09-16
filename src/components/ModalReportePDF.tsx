@@ -39,6 +39,8 @@ interface Props {
   mensajeros: MensajeroOption[];
   mensajeroInicial?: string;
   clientes: Record<string, Cliente>;
+  fechaInicioInicial?: string;
+  fechaFinInicial?: string;
 }
 
 export const ModalReportePDF: React.FC<Props> = ({
@@ -47,25 +49,29 @@ export const ModalReportePDF: React.FC<Props> = ({
   mensajeros,
   mensajeroInicial,
   clientes,
+  fechaInicioInicial,
+  fechaFinInicial,
 }) => {
   const [usuarioSeleccionado, setUsuarioSeleccionado] = useState<string>(
     mensajeroInicial || (mensajeros[0]?.usuario ?? "")
   );
-  const [fechaInicio, setFechaInicio] = useState<string>("");
-  const [fechaFin, setFechaFin] = useState<string>("");
+  const [fechaInicio, setFechaInicio] = useState<string>(fechaInicioInicial || "");
+  const [fechaFin, setFechaFin] = useState<string>(fechaFinInicial || "");
   const [cargando, setCargando] = useState<boolean>(false);
   const [descargando, setDescargando] = useState<boolean>(false);
   const [datosReporte, setDatosReporte] = useState<DatosReporteMensajero | null>(null);
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
-  // Sincronizar selección inicial
+  // Sincronizar selección inicial y fechas cuando el modal abre o cambian props
   useEffect(() => {
     if (mensajeroInicial) {
       setUsuarioSeleccionado(mensajeroInicial);
     } else if (mensajeros.length > 0 && !usuarioSeleccionado) {
       setUsuarioSeleccionado(mensajeros[0].usuario);
     }
-  }, [mensajeroInicial, mensajeros]);
+    if (fechaInicioInicial !== undefined) setFechaInicio(fechaInicioInicial);
+    if (fechaFinInicial !== undefined) setFechaFin(fechaFinInicial);
+  }, [mensajeroInicial, mensajeros, fechaInicioInicial, fechaFinInicial]);
 
   // Cargar datos cuando cambia el mensajero o las fechas
   useEffect(() => {
