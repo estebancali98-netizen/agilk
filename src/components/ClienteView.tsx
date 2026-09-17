@@ -565,8 +565,22 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
   }
 
   return (
-    <div style={shellStyle} id="cliente-portal-view">
-      <div style={{ ...phoneStyle, gap: 14, paddingBottom: 28 }} id="cliente-phone-container">
+    <div style={shellStyle} id="cliente-portal-view" className="w-full min-h-screen bg-[#F1F5F9] px-3 py-4 sm:px-6 sm:py-8 font-['Inter'] flex flex-col items-center">
+      <div
+        id="cliente-phone-container"
+        style={{
+          width: "100%",
+          maxWidth: 1060,
+          background: "#FFFFFF",
+          borderRadius: 22,
+          padding: "24px 28px",
+          boxShadow: "0 1px 3px rgba(16,24,40,0.05), 0 10px 25px rgba(16,24,40,0.08)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 16,
+          boxSizing: "border-box",
+        }}
+      >
         
         {/* Cabecera Principal del Comercio */}
         <div
@@ -776,98 +790,101 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
         </div>
 
         {/* Métricas Rápidas del Día */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }} id="metricas-comercio-grid">
-          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center" }}>
-            <div style={{ fontSize: 10, color: TOKENS.muted, fontWeight: 600 }}>Total Hoy</div>
-            <div style={{ fontSize: 16, fontWeight: 800, color: TOKENS.blueDeep }}>{metricas.totalHoy}</div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full" id="metricas-comercio-grid">
+          <div style={{ ...cardStyle, padding: "12px 14px", textAlign: "center" }}>
+            <div style={{ fontSize: 11, color: TOKENS.muted, fontWeight: 600, textTransform: "uppercase" }}>Total Hoy</div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: TOKENS.blueDeep, marginTop: 4 }}>{metricas.totalHoy}</div>
           </div>
-          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center", background: "#FEF3C7" }}>
-            <div style={{ fontSize: 10, color: "#B45309", fontWeight: 600 }}>En Ruta</div>
-            <div style={{ fontSize: 16, fontWeight: 800, color: "#92400E" }}>{metricas.enRutaCount}</div>
+          <div style={{ ...cardStyle, padding: "12px 14px", textAlign: "center", background: "#FEF3C7", border: "1px solid #FDE68A" }}>
+            <div style={{ fontSize: 11, color: "#B45309", fontWeight: 600, textTransform: "uppercase" }}>En Ruta</div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: "#92400E", marginTop: 4 }}>{metricas.enRutaCount}</div>
           </div>
-          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center", background: "#DCFCE7" }}>
-            <div style={{ fontSize: 10, color: "#15803D", fontWeight: 600 }}>Entregados</div>
-            <div style={{ fontSize: 16, fontWeight: 800, color: "#166534" }}>{metricas.entregadosCount}</div>
+          <div style={{ ...cardStyle, padding: "12px 14px", textAlign: "center", background: "#DCFCE7", border: "1px solid #BBF7D0" }}>
+            <div style={{ fontSize: 11, color: "#15803D", fontWeight: 600, textTransform: "uppercase" }}>Entregados</div>
+            <div style={{ fontSize: 22, fontWeight: 800, color: "#166534", marginTop: 4 }}>{metricas.entregadosCount}</div>
           </div>
-          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center", background: "#EEF2FF" }}>
-            <div style={{ fontSize: 10, color: TOKENS.blue, fontWeight: 600 }}>Recaudo</div>
-            <div style={{ fontSize: 13, fontWeight: 800, color: TOKENS.blueDeep }}>
-              ${(metricas.totalCobrado / 1000).toFixed(0)}k
+          <div style={{ ...cardStyle, padding: "12px 14px", textAlign: "center", background: "#EEF2FF", border: "1px solid #C7D2FE" }}>
+            <div style={{ fontSize: 11, color: TOKENS.blue, fontWeight: 600, textTransform: "uppercase" }}>Recaudo</div>
+            <div style={{ fontSize: 18, fontWeight: 800, color: TOKENS.blueDeep, marginTop: 4 }}>
+              ${metricas.totalCobrado.toLocaleString("es-CO")}
             </div>
           </div>
         </div>
 
-        {/* Botón Principal de Nuevo Pedido */}
-        <div style={{ display: "flex", gap: 8 }}>
+        {/* Botón Principal de Nuevo Pedido y Acciones */}
+        <div className="flex flex-wrap sm:flex-nowrap gap-2.5 w-full">
           <button
             id="btn-abrir-modal-nuevo-pedido"
             onClick={() => setModalNuevoPedido(true)}
             style={{
               ...primaryBtn,
               flex: 2,
-              padding: "12px",
+              minWidth: 200,
+              padding: "12px 16px",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               gap: 8,
               fontSize: 14,
-              boxShadow: "0 4px 14px rgba(18, 62, 143, 0.25)",
+              boxShadow: "0 4px 14px rgba(18, 62, 143, 0.2)",
             }}
           >
             <Plus size={18} strokeWidth={3} />
             + Solicitar / Despachar Pedido
           </button>
 
-          <button
-            id="btn-cuadre-whatsapp"
-            onClick={compartirCuadreWhatsApp}
-            title="Compartir Cuadre por WhatsApp"
-            style={{
-              ...iconBtn,
-              background: "#25D366",
-              color: "#fff",
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-              border: "none",
-            }}
-          >
-            <Share2 size={18} />
-          </button>
-          
-          <button
-            id="btn-exportar-csv"
-            onClick={exportarCSV}
-            title="Exportar a Excel / CSV"
-            style={{
-              ...iconBtn,
-              background: "#fff",
-              color: TOKENS.ink,
-              border: `1px solid ${TOKENS.line}`,
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-            }}
-          >
-            <Download size={18} />
-          </button>
+          <div className="flex gap-2">
+            <button
+              id="btn-cuadre-whatsapp"
+              onClick={compartirCuadreWhatsApp}
+              title="Compartir Cuadre por WhatsApp"
+              style={{
+                ...iconBtn,
+                background: "#25D366",
+                color: "#fff",
+                width: 44,
+                height: 44,
+                borderRadius: 10,
+                border: "none",
+              }}
+            >
+              <Share2 size={18} />
+            </button>
+            
+            <button
+              id="btn-exportar-csv"
+              onClick={exportarCSV}
+              title="Exportar a Excel / CSV"
+              style={{
+                ...iconBtn,
+                background: "#fff",
+                color: TOKENS.ink,
+                border: `1px solid ${TOKENS.line}`,
+                width: 44,
+                height: 44,
+                borderRadius: 10,
+              }}
+            >
+              <Download size={18} />
+            </button>
 
-          <button
-            id="btn-exportar-pdf"
-            onClick={exportarPDF}
-            title="Descargar Reporte PDF"
-            style={{
-              ...iconBtn,
-              background: "#fff",
-              color: TOKENS.red,
-              border: `1px solid ${TOKENS.line}`,
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-            }}
-          >
-            <FileText size={18} />
-          </button>
+            <button
+              id="btn-exportar-pdf"
+              onClick={exportarPDF}
+              title="Descargar Reporte PDF"
+              style={{
+                ...iconBtn,
+                background: "#fff",
+                color: TOKENS.red,
+                border: `1px solid ${TOKENS.line}`,
+                width: 44,
+                height: 44,
+                borderRadius: 10,
+              }}
+            >
+              <FileText size={18} />
+            </button>
+          </div>
         </div>
 
         {/* Barra de Búsqueda y Filtros */}
@@ -943,9 +960,10 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
         </div>
 
         {/* Lista de Pedidos */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }} id="pedidos-comercio-lista">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full" id="pedidos-comercio-lista">
           {pedidosFiltrados.length === 0 ? (
             <div
+              className="col-span-full"
               style={{
                 ...cardStyle,
                 padding: "36px 16px",

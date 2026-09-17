@@ -325,22 +325,39 @@ export function moneda(n: number): string {
 // Estilos compartidos
 export const shellStyle: React.CSSProperties = {
   minHeight: "100vh",
-  background: TOKENS.paper,
+  width: "100%",
+  background: "#F1F5F9",
   display: "flex",
-  justifyContent: "center",
-  padding: "24px 12px",
+  flexDirection: "column",
+  alignItems: "center",
+  justifyContent: "flex-start",
+  padding: "20px 16px 36px 16px",
   fontFamily: "'Inter', sans-serif",
+  boxSizing: "border-box",
 };
 
 export const phoneStyle: React.CSSProperties = {
-  width: 380,
-  maxWidth: "100%",
-  background: "#fff",
-  borderRadius: 22,
-  padding: 20,
-  boxShadow: "0 1px 3px rgba(16,24,40,0.05), 0 10px 25px rgba(16,24,40,0.08)",
+  width: "100%",
+  maxWidth: 480,
+  background: "#FFFFFF",
+  borderRadius: 20,
+  padding: "24px 22px",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.05), 0 10px 25px -5px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.04)",
   display: "flex",
   flexDirection: "column",
+  boxSizing: "border-box",
+};
+
+export const dashboardCardStyle: React.CSSProperties = {
+  width: "100%",
+  maxWidth: 1160,
+  background: "#FFFFFF",
+  borderRadius: 22,
+  padding: "24px 28px",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.05), 0 10px 25px -5px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.04)",
+  display: "flex",
+  flexDirection: "column",
+  boxSizing: "border-box",
 };
 
 export const inputStyle: React.CSSProperties = {

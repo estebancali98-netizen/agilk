@@ -886,21 +886,22 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     <div
       style={shellStyle}
       id="admin-screen"
-      className="w-full min-h-screen bg-[#F3F5F9] px-2.5 py-4 sm:px-6 sm:py-8 font-['Inter'] flex justify-center"
+      className="w-full min-h-screen bg-[#F1F5F9] px-2.5 py-4 sm:px-6 sm:py-8 font-['Inter'] flex flex-col items-center"
     >
       <div
         id="admin-card"
         style={{
-          width: modoAncho ? "100%" : 460,
-          maxWidth: modoAncho ? 1160 : "100%",
-          background: "#fff",
+          width: "100%",
+          maxWidth: modoAncho ? 1200 : 540,
+          background: "#FFFFFF",
           borderRadius: 22,
-          padding: modoAncho ? "24px 28px" : 20,
+          padding: modoAncho ? "24px 28px" : "20px 18px",
           boxShadow: "0 1px 3px rgba(16,24,40,0.05), 0 10px 25px rgba(16,24,40,0.08)",
           display: "flex",
           flexDirection: "column",
           gap: 16,
           transition: "max-width 0.2s ease",
+          boxSizing: "border-box",
         }}
       >
         {/* Header */}

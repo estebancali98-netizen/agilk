@@ -249,15 +249,18 @@ export function LoginView({ onSuccess }: LoginViewProps) {
   }
 
   return (
-    <div style={shellStyle} id="login-screen">
+    <div style={shellStyle} id="login-screen" className="w-full min-h-screen bg-[#F1F5F9] px-3 py-6 font-['Inter'] flex flex-col items-center">
       <div
         style={{
           ...phoneStyle,
+          width: "100%",
+          maxWidth: 460,
+          margin: "0 auto",
           justifyContent: "flex-start",
           alignItems: "center",
           gap: 16,
-          paddingTop: 28,
-          paddingBottom: 28,
+          padding: "28px 24px",
+          boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04)",
         }}
         id="login-card"
       >
@@ -1166,7 +1169,9 @@ export function LoginView({ onSuccess }: LoginViewProps) {
         )}
       </div>
 
-      <CopyrightFooter />
+      <div style={{ width: "100%", maxWidth: 460, marginTop: 14 }}>
+        <CopyrightFooter />
+      </div>
     </div>
   );
 }
