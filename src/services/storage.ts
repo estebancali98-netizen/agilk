@@ -529,45 +529,13 @@ export async function crearPedidoComercio(
     id,
     cliente,
     creadoTs: ts,
-    salidaTs: datos.mensajeroAsignado ? ts : undefined,
-    estado: datos.mensajeroAsignado ? "en_ruta" : (datos.estado || "pendiente"),
+    estado: "pendiente",
+    rechazadoPor: [],
   };
 
   const lista = await leerPedidosComercio(cliente);
   const nuevaLista = [nuevo, ...lista];
   await guardarPedidosComercio(cliente, nuevaLista);
-
-  // Si hay un mensajero asignado, agregarlo a su lista de pedidos de ruta
-  if (datos.mensajeroAsignado) {
-    try {
-      const pedidosMensajero = await leerLista<Pedido>(`agilk-pedidos-locales:${datos.mensajeroAsignado}`);
-      const maxId = Math.max(0, ...pedidosMensajero.map((p) => p.id)) + 1;
-      const pedidoParaMensajero: Pedido = {
-        id: maxId,
-        destino: nuevo.destino,
-        nota: [
-          nuevo.destinatarioNombre ? `Dest: ${nuevo.destinatarioNombre}` : "",
-          nuevo.destinatarioTelefono ? `Tel: ${nuevo.destinatarioTelefono}` : "",
-          nuevo.numeroFactura ? `#${nuevo.numeroFactura}` : "",
-          nuevo.valorCobrar ? `Cobrar: $${nuevo.valorCobrar}` : "",
-          nuevo.nota || "",
-        ].filter(Boolean).join(" · "),
-        cliente,
-        metodoPago: nuevo.metodoPago,
-        foto: null,
-        fotoDatafono: null,
-        observacion: null,
-        observacionTs: null,
-        novedades: [],
-        estado: "saliendo",
-        salidaTs: ts,
-        entregaTs: null,
-      };
-      await guardarLista(`agilk-pedidos-locales:${datos.mensajeroAsignado}`, [pedidoParaMensajero, ...pedidosMensajero]);
-    } catch (e) {
-      console.warn("No se pudo sincronizar automáticamente con el mensajero:", e);
-    }
-  }
 
   // Notificación al sistema / admin
   try {
@@ -575,9 +543,9 @@ export async function crearPedidoComercio(
     const notif: NotificacionItem = {
       id: `notif_ped_cl_${id}`,
       tipo: "entrega_completada",
-      titulo: `Nuevo pedido de comercio: ${cliente}`,
-      mensaje: `${cliente} ha solicitado entrega a ${nuevo.destino} (${nuevo.metodoPago})${nuevo.valorCobrar ? ` - Cobro: $${nuevo.valorCobrar}` : ""}`,
-      usuario: datos.mensajeroAsignado || cliente,
+      titulo: `Nuevo pedido solicitado: ${cliente}`,
+      mensaje: `${cliente} ha solicitado entrega a ${nuevo.destino} (${nuevo.metodoPago})${nuevo.valorCobrar ? ` - Cobro: $${nuevo.valorCobrar}` : ""}. En espera de aceptación por mensajero.`,
+      usuario: cliente,
       cliente,
       destino: nuevo.destino,
       fechaIso: new Date(ts).toISOString(),
@@ -594,6 +562,130 @@ export async function crearPedidoComercio(
   }
 
   return nuevo;
+}
+
+export async function aceptarPedidoComercio(
+  cliente: string,
+  pedidoId: string,
+  mensajeroUsuario: string
+): Promise<{ success: boolean; error?: string; pedido?: PedidoCliente }> {
+  try {
+    const lista = await leerPedidosComercio(cliente);
+    const index = lista.findIndex((p) => p.id === pedidoId);
+    if (index === -1) {
+      return { success: false, error: "El pedido ya no existe" };
+    }
+
+    const pedido = lista[index];
+    if (pedido.estado !== "pendiente") {
+      return {
+        success: false,
+        error: pedido.mensajeroAsignado
+          ? `El pedido ya fue tomado por @${pedido.mensajeroAsignado}`
+          : "El pedido ya no está disponible",
+      };
+    }
+
+    const ts = Date.now();
+    const pedidoActualizado: PedidoCliente = {
+      ...pedido,
+      estado: "en_ruta",
+      mensajeroAsignado: mensajeroUsuario,
+      salidaTs: ts,
+    };
+
+    lista[index] = pedidoActualizado;
+    await guardarPedidosComercio(cliente, lista);
+
+    // Agregar a la lista de pedidos en ruta del turno del mensajero
+    const pedidosMensajero = await leerLista<Pedido>(`agilk-pedidos-locales:${mensajeroUsuario}`);
+    const maxId = Math.max(0, ...pedidosMensajero.map((p) => p.id)) + 1;
+    const nuevoPedidoRuta: Pedido = {
+      id: maxId,
+      destino: pedido.destino,
+      nota: [
+        pedido.destinatarioNombre ? `Dest: ${pedido.destinatarioNombre}` : "",
+        pedido.destinatarioTelefono ? `Tel: ${pedido.destinatarioTelefono}` : "",
+        pedido.numeroFactura ? `#${pedido.numeroFactura}` : "",
+        pedido.valorCobrar ? `Cobrar: $${Number(pedido.valorCobrar).toLocaleString("es-CO")}` : "",
+        pedido.vueltasDe ? `Cambio: $${Number(pedido.vueltasDe).toLocaleString("es-CO")}` : "",
+        pedido.tipoPaquete ? `Tipo: ${pedido.tipoPaquete}` : "",
+        pedido.nota || "",
+      ].filter(Boolean).join(" · "),
+      cliente,
+      metodoPago: pedido.metodoPago,
+      foto: null,
+      fotoDatafono: null,
+      observacion: null,
+      observacionTs: null,
+      novedades: [],
+      estado: "saliendo",
+      salidaTs: ts,
+      entregaTs: null,
+      idPedidoCliente: pedido.id,
+    };
+
+    await guardarLista(`agilk-pedidos-locales:${mensajeroUsuario}`, [nuevoPedidoRuta, ...pedidosMensajero]);
+
+    // Notificación
+    try {
+      const perfil = await leerPerfil(mensajeroUsuario);
+      const nombreCompleto = perfil?.nombres
+        ? `${perfil.nombres} ${perfil.apellidos || ""}`.trim()
+        : `@${mensajeroUsuario}`;
+
+      const notificaciones = await leerNotificaciones();
+      const notif: NotificacionItem = {
+        id: `notif_acepta_${pedidoId}_${ts}`,
+        tipo: "entrega_completada",
+        titulo: `Pedido aceptado: ${nombreCompleto}`,
+        mensaje: `${nombreCompleto} aceptó el pedido de ${cliente} con destino a ${pedido.destino}.`,
+        usuario: mensajeroUsuario,
+        nombreMensajero: nombreCompleto,
+        cliente,
+        destino: pedido.destino,
+        fechaIso: new Date(ts).toISOString(),
+        leida: false,
+        prioridad: "info",
+      };
+      await guardarNotificaciones([notif, ...notificaciones]);
+    } catch (e) {
+      console.warn("Aviso al registrar notificación de aceptación:", e);
+    }
+
+    return { success: true, pedido: pedidoActualizado };
+  } catch (err) {
+    console.error("Error al aceptar pedido de comercio:", err);
+    return { success: false, error: "Error de red al aceptar el pedido" };
+  }
+}
+
+export async function rechazarPedidoComercio(
+  cliente: string,
+  pedidoId: string,
+  mensajeroUsuario: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const lista = await leerPedidosComercio(cliente);
+    const index = lista.findIndex((p) => p.id === pedidoId);
+    if (index === -1) {
+      return { success: false, error: "El pedido ya no existe" };
+    }
+
+    const pedido = lista[index];
+    const rechazadoPor = Array.from(new Set([...(pedido.rechazadoPor || []), mensajeroUsuario]));
+
+    lista[index] = {
+      ...pedido,
+      rechazadoPor,
+    };
+
+    await guardarPedidosComercio(cliente, lista);
+    return { success: true };
+  } catch (err) {
+    console.error("Error al rechazar pedido:", err);
+    return { success: false, error: "Error al rechazar pedido" };
+  }
 }
 
 export async function actualizarPedidoComercio(
@@ -866,7 +958,8 @@ export async function leerMensajerosDeComercio(clienteNombre: string): Promise<{
 
         const turnosHoyComercio = turnos.filter((t) => {
           const tCli = (t.cliente || "").trim().toLowerCase();
-          const tFecha = t.fecha || (t.inicio ? new Date(t.inicio).toISOString().slice(0, 10) : "");
+          const tInicio = t.inicio || (t as any).inicioTs;
+          const tFecha = t.fecha || (tInicio ? new Date(tInicio).toISOString().slice(0, 10) : "");
           return tCli === cliNomLower && tFecha === hoyStr;
         });
 

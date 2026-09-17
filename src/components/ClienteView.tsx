@@ -304,8 +304,6 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
     setGuardandoPedido(true);
 
     try {
-      const mensajeroParaAsignar = mensajeroEnSede ? mensajeroEnSede.usuario : undefined;
-
       const nuevoPedido = await crearPedidoComercio(clienteActual, {
         cliente: clienteActual,
         destino: destino.trim(),
@@ -318,8 +316,8 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
         tipoPaquete: tipoPaquete.trim() || undefined,
         prioridad,
         nota: nota.trim() || undefined,
-        estado: mensajeroParaAsignar ? "en_ruta" : "pendiente",
-        mensajeroAsignado: mensajeroParaAsignar,
+        estado: "pendiente",
+        mensajeroAsignado: undefined,
       });
 
       // Actualizar estado local inmediatamente
@@ -338,9 +336,9 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
       setModalNuevoPedido(false);
 
       mostrarToast(
-        mensajeroParaAsignar 
-          ? `¡Pedido despachado y asignado a @${mensajeroParaAsignar}!` 
-          : "¡Pedido registrado con éxito en espera de mensajero!"
+        mensajeroEnSede || mensajerosComercio.length > 0
+          ? `¡Pedido solicitado! Enviado a los mensajeros activos en sede para su aceptación.`
+          : "¡Pedido registrado con éxito! Esperando mensajero en sede."
       );
     } catch (err) {
       console.error(err);
@@ -884,17 +882,21 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
                 // Formatear hora de inicio
                 let horaInicioStr = "";
                 let tiempoTranscurridoStr = "";
-                if (m.turnoActivo?.inicioTs) {
-                  const inicioDate = new Date(m.turnoActivo.inicioTs);
+                const turnoInicioTs = m.turnoActivo?.inicio || (m.turnoActivo as any)?.inicioTs;
+                if (turnoInicioTs) {
+                  const inicioDate = new Date(turnoInicioTs);
                   horaInicioStr = inicioDate.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
-                  const mins = Math.floor((Date.now() - m.turnoActivo.inicioTs) / (1000 * 60));
+                  const mins = Math.max(0, Math.floor((Date.now() - turnoInicioTs) / (1000 * 60)));
                   const h = Math.floor(mins / 60);
                   const remMins = mins % 60;
                   tiempoTranscurridoStr = h > 0 ? `${h}h ${remMins}m` : `${remMins} min`;
                 } else if (m.turnosHoy.length > 0) {
                   const ultimo = m.turnosHoy[m.turnosHoy.length - 1];
-                  const inicioDate = new Date(ultimo.inicioTs);
-                  horaInicioStr = inicioDate.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+                  const ultimoTs = ultimo.inicio || (ultimo as any)?.inicioTs;
+                  if (ultimoTs) {
+                    const inicioDate = new Date(ultimoTs);
+                    horaInicioStr = inicioDate.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+                  }
                 }
 
                 return (
@@ -1315,6 +1317,8 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
                               ? TOKENS.redBg
                               : esEnRuta
                               ? "#DBEAFE"
+                              : p.rechazadoPor && p.rechazadoPor.length > 0
+                              ? "#FEE2E2"
                               : "#FEF3C7",
                             color: esEntregado
                               ? TOKENS.green
@@ -1322,6 +1326,8 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
                               ? TOKENS.red
                               : esEnRuta
                               ? "#1E40AF"
+                              : p.rechazadoPor && p.rechazadoPor.length > 0
+                              ? "#DC2626"
                               : "#92400E",
                             textTransform: "uppercase",
                           }}
@@ -1331,8 +1337,10 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
                             : esCancelado
                             ? "Cancelado"
                             : esEnRuta
-                            ? `En Ruta (${minutosTranscurridos}m)`
-                            : "Pendiente Asignación"}
+                            ? `En Ruta (${minutosTranscurridos}m)${p.mensajeroAsignado ? ` · @${p.mensajeroAsignado}` : ""}`
+                            : p.rechazadoPor && p.rechazadoPor.length > 0
+                            ? "Declinado · Buscando Mensajero"
+                            : "Solicitado · Esperando Aceptación"}
                         </span>
 
                         {p.prioridad === "urgente" && (

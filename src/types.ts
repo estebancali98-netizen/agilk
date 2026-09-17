@@ -95,6 +95,7 @@ export interface Pedido {
   estado: "saliendo" | "entregado";
   salidaTs: number;
   entregaTs: number | null;
+  idPedidoCliente?: string;
 }
 
 export interface PedidoCliente {
@@ -110,8 +111,9 @@ export interface PedidoCliente {
   tipoPaquete?: string;
   prioridad?: "normal" | "urgente";
   nota?: string;
-  estado: "pendiente" | "en_ruta" | "entregado" | "cancelado";
+  estado: "pendiente" | "en_ruta" | "entregado" | "cancelado" | "rechazado";
   mensajeroAsignado?: string;
+  rechazadoPor?: string[];
   creadoTs: number;
   salidaTs?: number;
   entregaTs?: number | null;
