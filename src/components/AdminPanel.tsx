@@ -41,6 +41,7 @@ import {
   Share2,
   MessageCircle,
   Package,
+  KeyRound,
 } from "lucide-react";
 import {
   UserProfile,
@@ -100,6 +101,7 @@ import {
   hashSimple,
   eliminarMensajero,
   eliminarCliente,
+  guardarNuevoCliente,
   crearCuentaAdmin,
   leerAdministradores,
   eliminarCuentaAdmin,
@@ -194,7 +196,13 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   const [clientes, setClientes] = useState<Record<string, Cliente>>({});
   const [formCliente, setFormCliente] = useState(false);
   const [errorCliente, setErrorCliente] = useState("");
-  const [campoC, setCampoC] = useState({ nombre: "", tarifa: "", direccion: "" });
+  const [campoC, setCampoC] = useState({
+    nombre: "",
+    tarifa: "",
+    direccion: "",
+    usuarioPortal: "",
+    clavePortal: "",
+  });
   const [clienteAEliminar, setClienteAEliminar] = useState<string | null>(null);
 
   // Estados para modificar cliente
@@ -203,6 +211,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     nombre: string;
     tarifa: string;
     direccion: string;
+    usuarioPortal: string;
+    clavePortal: string;
   } | null>(null);
   const [guardandoClienteEdit, setGuardandoClienteEdit] = useState(false);
   const [errorClienteEdit, setErrorClienteEdit] = useState<string | null>(null);
@@ -558,33 +568,32 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
 
   // Clientes
   async function crearCliente() {
-    const { nombre, tarifa, direccion } = campoC;
+    const { nombre, tarifa, direccion, usuarioPortal, clavePortal } = campoC;
     const tarifaNum = Number(tarifa);
     if (!nombre.trim() || !tarifa || isNaN(tarifaNum) || tarifaNum <= 0 || !direccion.trim()) {
       setErrorCliente("Completa el nombre, dirección y una tarifa válida");
       return;
     }
-    const nombreTrim = nombre.trim();
-    const direccionTrim = direccion.trim();
-    const obj = await leerClientes();
-    if (obj[nombreTrim]) {
-      setErrorCliente("Ese cliente ya existe");
+    if (usuarioPortal.trim() && !clavePortal.trim()) {
+      setErrorCliente("Si asignas un usuario para el portal cliente, debes ingresar también su contraseña");
       return;
     }
-    obj[nombreTrim] = { 
-      tarifaHora: tarifaNum,
-      direccion: direccionTrim || undefined
-    };
-    const ok = await guardarClientes(obj);
-    if (!ok) {
-      setErrorCliente("No se pudo guardar el cliente. Intenta de nuevo.");
+    const res = await guardarNuevoCliente(
+      nombre,
+      tarifaNum,
+      direccion,
+      usuarioPortal.trim() ? usuarioPortal.trim() : undefined,
+      clavePortal.trim() ? clavePortal.trim() : undefined
+    );
+    if (!res.success) {
+      setErrorCliente(res.error || "No se pudo guardar el cliente. Intenta de nuevo.");
       return;
     }
-    setCampoC({ nombre: "", tarifa: "", direccion: "" });
+    setCampoC({ nombre: "", tarifa: "", direccion: "", usuarioPortal: "", clavePortal: "" });
     setErrorCliente("");
     setFormCliente(false);
     setTick((t) => t + 1);
-    setMensajeExito(`Cliente "${nombreTrim}" creado exitosamente`);
+    setMensajeExito(`Cliente "${nombre.trim()}" creado exitosamente`);
     setTimeout(() => setMensajeExito(""), 4000);
   }
 
@@ -661,6 +670,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     const nombreNuevo = clienteAEditar.nombre.trim();
     const direccionNueva = clienteAEditar.direccion.trim();
     const tarifaNum = Number(clienteAEditar.tarifa);
+    const uPortal = clienteAEditar.usuarioPortal?.trim();
+    const cPortal = clienteAEditar.clavePortal?.trim();
 
     if (!nombreNuevo) {
       setErrorClienteEdit("El nombre del cliente no puede estar vacío");
@@ -674,6 +685,10 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
       setErrorClienteEdit("La tarifa debe ser un valor numérico mayor a 0");
       return;
     }
+    if (uPortal && !cPortal) {
+      setErrorClienteEdit("Si configuras un usuario para el portal, debes ingresar una contraseña");
+      return;
+    }
 
     setGuardandoClienteEdit(true);
     try {
@@ -681,7 +696,9 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
         clienteAEditar.nombreOriginal,
         nombreNuevo,
         tarifaNum,
-        clienteAEditar.direccion
+        direccionNueva,
+        uPortal ? uPortal : undefined,
+        cPortal ? cPortal : undefined
       );
       if (!res.success) {
         setErrorClienteEdit(res.error || "Error al actualizar el cliente");
@@ -1797,24 +1814,48 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                   id="input-client-name"
                   value={campoC.nombre}
                   onChange={(e) => setCampoC({ ...campoC, nombre: e.target.value })}
-                  placeholder="Nombre del cliente o empresa"
+                  placeholder="Nombre del cliente o empresa *"
                   style={inputStyle}
                 />
                 <input
                   id="input-client-address"
                   value={campoC.direccion}
                   onChange={(e) => setCampoC({ ...campoC, direccion: e.target.value })}
-                  placeholder="Dirección del cliente (sede)"
+                  placeholder="Dirección del cliente (sede) *"
                   style={inputStyle}
                 />
                 <input
                   id="input-client-rate"
                   value={campoC.tarifa}
                   onChange={(e) => setCampoC({ ...campoC, tarifa: e.target.value })}
-                  placeholder="Tarifa por hora en COP (ej. 14000)"
+                  placeholder="Tarifa por hora en COP (ej. 14000) *"
                   type="number"
                   style={inputStyle}
                 />
+
+                <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
+                  <div className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+                    <KeyRound size={13} className="text-blue-600" />
+                    <span>Acceso al Portal de Comercio (Opcional)</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      id="input-client-portal-user"
+                      value={campoC.usuarioPortal}
+                      onChange={(e) => setCampoC({ ...campoC, usuarioPortal: e.target.value })}
+                      placeholder="Usuario para portal (ej. casona_sede1)"
+                      style={inputStyle}
+                    />
+                    <input
+                      id="input-client-portal-pass"
+                      value={campoC.clavePortal}
+                      onChange={(e) => setCampoC({ ...campoC, clavePortal: e.target.value })}
+                      placeholder="Contraseña portal (ej. 123456)"
+                      type="password"
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
 
                 {errorCliente && (
                   <div
@@ -1850,9 +1891,9 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                   const clienteData = d as Cliente;
                   return (
                     <div key={nombreC} id={`client-card-${nombreC.replace(/\s+/g, "-").toLowerCase()}`} style={cardStyle}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                          <div className="bg-[#123E8F]/10 p-2 rounded-lg">
+                      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
+                        <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+                          <div className="bg-[#123E8F]/10 p-2 rounded-lg mt-0.5">
                             <Building2 size={16} color={TOKENS.blue} />
                           </div>
                           <div>
@@ -1877,6 +1918,18 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                             >
                               {moneda(clienteData.tarifaHora || 0)} / hora
                             </div>
+                            {clienteData.direccion && (
+                              <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
+                                <MapPin size={11} className="text-slate-400 shrink-0" />
+                                <span className="truncate">{clienteData.direccion}</span>
+                              </div>
+                            )}
+                            {clienteData.usuarioPortal && (
+                              <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-50 text-[10.5px] font-semibold text-blue-700 border border-blue-200/60">
+                                <KeyRound size={11} />
+                                <span>Portal: @{clienteData.usuarioPortal}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -1890,6 +1943,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                                 nombre: nombreC,
                                 tarifa: String(clienteData.tarifaHora || 0),
                                 direccion: clienteData.direccion || "",
+                                usuarioPortal: clienteData.usuarioPortal || "",
+                                clavePortal: clienteData.clavePortal || "",
                               });
                               setErrorClienteEdit(null);
                             }}
@@ -3641,6 +3696,41 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                     style={{ ...inputStyle, width: "100%", fontSize: 13, padding: "8px 10px" }}
                     placeholder="Dirección principal"
                   />
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
+                  <div className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+                    <KeyRound size={13} className="text-blue-600" />
+                    <span>Credenciales de Acceso al Portal de Comercio</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10.5px] text-slate-500 mb-0.5">Usuario del portal:</label>
+                      <input
+                        type="text"
+                        id="edit-cliente-usuario-portal"
+                        value={clienteAEditar.usuarioPortal || ""}
+                        onChange={(e) =>
+                          setClienteAEditar({ ...clienteAEditar, usuarioPortal: e.target.value })
+                        }
+                        style={{ ...inputStyle, width: "100%", fontSize: 12.5, padding: "7px 9px" }}
+                        placeholder="ej. casona_sede1"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] text-slate-500 mb-0.5">Contraseña de acceso:</label>
+                      <input
+                        type="password"
+                        id="edit-cliente-clave-portal"
+                        value={clienteAEditar.clavePortal || ""}
+                        onChange={(e) =>
+                          setClienteAEditar({ ...clienteAEditar, clavePortal: e.target.value })
+                        }
+                        style={{ ...inputStyle, width: "100%", fontSize: 12.5, padding: "7px 9px" }}
+                        placeholder="Contraseña portal"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-800 leading-relaxed">

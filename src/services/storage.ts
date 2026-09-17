@@ -640,6 +640,15 @@ export async function eliminarMensajero(usuario: string): Promise<boolean> {
 export async function eliminarCliente(nombreCliente: string): Promise<boolean> {
   try {
     const obj = await leerClientes();
+    const clienteData = obj[nombreCliente];
+    if (clienteData && clienteData.usuarioPortal) {
+      const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+      const uKey = clienteData.usuarioPortal.trim().toLowerCase();
+      if (cuentas[uKey] && cuentas[uKey].rol === "cliente") {
+        delete cuentas[uKey];
+        await guardarObjeto("agilk-cuentas", cuentas);
+      }
+    }
     delete obj[nombreCliente];
     return guardarClientes(obj);
   } catch (err) {
@@ -648,11 +657,68 @@ export async function eliminarCliente(nombreCliente: string): Promise<boolean> {
   }
 }
 
+export async function guardarNuevoCliente(
+  nombre: string,
+  tarifa: number,
+  direccion?: string,
+  usuarioPortal?: string,
+  clavePortal?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const nom = nombre.trim();
+    if (!nom) {
+      return { success: false, error: "El nombre del cliente no puede estar vacío" };
+    }
+    if (isNaN(tarifa) || tarifa <= 0) {
+      return { success: false, error: "La tarifa debe ser un número mayor a cero" };
+    }
+
+    const clientes = await leerClientes();
+    if (clientes[nom]) {
+      return { success: false, error: `Ya existe un cliente registrado como "${nom}"` };
+    }
+
+    const uPortal = usuarioPortal?.trim().toLowerCase();
+    const cPortal = clavePortal?.trim();
+
+    // Si especificó usuario para el portal, verificar que no colisione con otras cuentas
+    if (uPortal) {
+      const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+      if (cuentas[uPortal]) {
+        return { success: false, error: `El usuario de portal "@${uPortal}" ya está en uso por otra cuenta` };
+      }
+      if (!cPortal) {
+        return { success: false, error: "Debes asignar una contraseña para el usuario del portal" };
+      }
+      cuentas[uPortal] = {
+        hash: hashSimple(cPortal),
+        rol: "cliente",
+      };
+      await guardarObjeto("agilk-cuentas", cuentas);
+    }
+
+    clientes[nom] = {
+      tarifaHora: tarifa,
+      direccion: direccion?.trim() || undefined,
+      usuarioPortal: uPortal || undefined,
+      clavePortal: cPortal || undefined,
+    };
+
+    const ok = await guardarClientes(clientes);
+    return ok ? { success: true } : { success: false, error: "Error al guardar cliente en el almacenamiento" };
+  } catch (err) {
+    console.error("Error guardando nuevo cliente:", err);
+    return { success: false, error: "Error inesperado al crear cliente" };
+  }
+}
+
 export async function modificarCliente(
   nombreOriginal: string,
   nuevoNombre: string,
   nuevaTarifa: number,
-  nuevaDireccion?: string
+  nuevaDireccion?: string,
+  usuarioPortal?: string,
+  clavePortal?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const nomOrig = nombreOriginal.trim();
@@ -665,10 +731,52 @@ export async function modificarCliente(
     }
 
     const clientes = await leerClientes();
+    const clienteExistente = clientes[nomOrig];
 
     // Si cambió el nombre y el nuevo ya existe
     if (nomNuevo.toLowerCase() !== nomOrig.toLowerCase() && clientes[nomNuevo]) {
       return { success: false, error: `Ya existe un cliente registrado con el nombre "${nomNuevo}"` };
+    }
+
+    const uPortalNuevo = usuarioPortal?.trim().toLowerCase();
+    const cPortalNuevo = clavePortal?.trim();
+    const uPortalViejo = clienteExistente?.usuarioPortal?.trim().toLowerCase();
+
+    // Actualizar credenciales en agilk-cuentas si corresponde
+    const cuentas = await leerObjeto<Record<string, UserAccount>>("agilk-cuentas");
+    let cuentasModificadas = false;
+
+    // Si cambió el nombre de usuario del portal, eliminar el anterior
+    if (uPortalViejo && uPortalViejo !== uPortalNuevo && cuentas[uPortalViejo]?.rol === "cliente") {
+      delete cuentas[uPortalViejo];
+      cuentasModificadas = true;
+    }
+
+    if (uPortalNuevo) {
+      // Verificar colisión con otra cuenta que no sea la de este cliente
+      if (cuentas[uPortalNuevo] && uPortalNuevo !== uPortalViejo && cuentas[uPortalNuevo].rol !== "cliente") {
+        return { success: false, error: `El usuario de portal "@${uPortalNuevo}" ya pertenece a otro usuario` };
+      }
+      if (cPortalNuevo) {
+        cuentas[uPortalNuevo] = {
+          hash: hashSimple(cPortalNuevo),
+          rol: "cliente",
+        };
+        cuentasModificadas = true;
+      } else if (clienteExistente?.clavePortal) {
+        cuentas[uPortalNuevo] = {
+          hash: hashSimple(clienteExistente.clavePortal),
+          rol: "cliente",
+        };
+        cuentasModificadas = true;
+      }
+    } else if (uPortalViejo && !uPortalNuevo && cuentas[uPortalViejo]?.rol === "cliente") {
+      delete cuentas[uPortalViejo];
+      cuentasModificadas = true;
+    }
+
+    if (cuentasModificadas) {
+      await guardarObjeto("agilk-cuentas", cuentas);
     }
 
     // Actualizar agilk-clientes
@@ -677,7 +785,9 @@ export async function modificarCliente(
     }
     clientes[nomNuevo] = { 
       tarifaHora: nuevaTarifa,
-      direccion: nuevaDireccion?.trim() || undefined
+      direccion: nuevaDireccion?.trim() || undefined,
+      usuarioPortal: uPortalNuevo || undefined,
+      clavePortal: cPortalNuevo || clienteExistente?.clavePortal || undefined,
     };
     await guardarClientes(clientes);
 
@@ -719,6 +829,74 @@ export async function modificarCliente(
   } catch (err) {
     console.error("Error modificando cliente:", err);
     return { success: false, error: "Error al actualizar el cliente" };
+  }
+}
+
+export async function leerMensajerosDeComercio(clienteNombre: string): Promise<{
+  usuario: string;
+  nombres?: string;
+  apellidos?: string;
+  telefono?: string;
+  enTurnoActivo: boolean;
+  turnoActivo?: TurnoActivoState | null;
+  turnosHoy: TurnoRegistro[];
+  fotoPunto?: string | null;
+  pedidosAsignadosHoyCount: number;
+}[]> {
+  try {
+    const cliNomLower = clienteNombre.trim().toLowerCase();
+    const hoyStr = new Date().toISOString().slice(0, 10);
+    const todosMensajeros = await leerLista<string>("agilk-mensajeros");
+    const pedidosComercio = await leerPedidosComercio(clienteNombre);
+
+    const resultados = await Promise.all(
+      todosMensajeros.map(async (u) => {
+        const [perfil, turnoAct, turnos] = await Promise.all([
+          leerPerfil(u),
+          leerTurnoActivo(u),
+          leerLista<TurnoRegistro>(`agilk-turnos:${u}`),
+        ]);
+
+        const esActivoAqui = Boolean(
+          turnoAct &&
+          turnoAct.activo &&
+          turnoAct.cliente &&
+          turnoAct.cliente.trim().toLowerCase() === cliNomLower
+        );
+
+        const turnosHoyComercio = turnos.filter((t) => {
+          const tCli = (t.cliente || "").trim().toLowerCase();
+          const tFecha = t.fecha || (t.inicio ? new Date(t.inicio).toISOString().slice(0, 10) : "");
+          return tCli === cliNomLower && tFecha === hoyStr;
+        });
+
+        // Contar pedidos asignados a este mensajero hoy en este comercio
+        const pedidosHoyCount = pedidosComercio.filter((p) => {
+          const pFecha = p.creadoTs ? new Date(p.creadoTs).toISOString().slice(0, 10) : "";
+          return (p.mensajeroAsignado === u || p.mensajeroAsignado?.toLowerCase() === u.toLowerCase()) && pFecha === hoyStr;
+        }).length;
+
+        const fotoPunto = esActivoAqui ? turnoAct?.fotoPunto : turnosHoyComercio[turnosHoyComercio.length - 1]?.fotoPunto || null;
+
+        return {
+          usuario: u,
+          nombres: perfil?.nombres,
+          apellidos: perfil?.apellidos,
+          telefono: perfil?.telefono,
+          enTurnoActivo: esActivoAqui,
+          turnoActivo: esActivoAqui ? turnoAct : null,
+          turnosHoy: turnosHoyComercio,
+          fotoPunto: fotoPunto || null,
+          pedidosAsignadosHoyCount: pedidosHoyCount,
+        };
+      })
+    );
+
+    // Retornar mensajeros que estén activos actualmente O hayan tenido turno hoy en este comercio
+    return resultados.filter((m) => m.enTurnoActivo || m.turnosHoy.length > 0);
+  } catch (err) {
+    console.error("Error leyendo mensajeros de comercio:", err);
+    return [];
   }
 }
 
@@ -894,9 +1072,24 @@ export async function inicializarDatosDemo(): Promise<void> {
       const clientesExistentes = await leerClientes();
       if (!clientesExistentes || Object.keys(clientesExistentes).length === 0) {
         await guardarClientes({
-          "Restaurante La Casona": { tarifaHora: 14000 },
-          "Farmacias San Jorge": { tarifaHora: 12500 },
-          "Boutique Bella Moda": { tarifaHora: 13000 },
+          "Restaurante La Casona": {
+            tarifaHora: 14000,
+            direccion: "Calle 72 # 10-34, Chapinero",
+            usuarioPortal: "cliente_casona",
+            clavePortal: "123456",
+          },
+          "Farmacias San Jorge": {
+            tarifaHora: 12500,
+            direccion: "Av. Boyacá # 116-50",
+            usuarioPortal: "cliente_sanjorge",
+            clavePortal: "123456",
+          },
+          "Boutique Bella Moda": {
+            tarifaHora: 13000,
+            direccion: "Calle 93 # 12-45",
+            usuarioPortal: "cliente_bellamoda",
+            clavePortal: "123456",
+          },
         });
       }
 

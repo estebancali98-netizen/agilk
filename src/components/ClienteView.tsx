@@ -29,7 +29,7 @@ import {
   Banknote,
   Smartphone
 } from "lucide-react";
-import { PedidoCliente, TurnoActivoState, Cliente, UserProfile } from "../types";
+import { PedidoCliente, TurnoActivoState, Cliente, UserProfile, TurnoRegistro } from "../types";
 import {
   TOKENS,
   Logo,
@@ -53,7 +53,8 @@ import {
   eliminarPedidoComercio,
   suscribirListaAppData,
   suscribirTurnosActivosTodos,
-  leerPerfil
+  leerPerfil,
+  leerMensajerosDeComercio,
 } from "../services/storage";
 import { jsPDF } from "jspdf";
 
@@ -68,9 +69,23 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
   const [pedidos, setPedidos] = useState<PedidoCliente[]>([]);
   const [cargando, setCargando] = useState(true);
 
-  // Turnos activos de mensajeros
+  // Turnos activos de mensajeros y lista completa de mensajeros de la sede
   const [turnosActivos, setTurnosActivos] = useState<{ usuario: string; turno: TurnoActivoState }[]>([]);
   const [perfilesMensajeros, setPerfilesMensajeros] = useState<Record<string, UserProfile>>({});
+  const [mensajerosComercio, setMensajerosComercio] = useState<
+    {
+      usuario: string;
+      nombres?: string;
+      apellidos?: string;
+      telefono?: string;
+      enTurnoActivo: boolean;
+      turnoActivo?: TurnoActivoState | null;
+      turnosHoy: TurnoRegistro[];
+      fotoPunto?: string | null;
+      pedidosAsignadosHoyCount: number;
+    }[]
+  >([]);
+  const [cargandoMensajeros, setCargandoMensajeros] = useState(false);
 
   // Pestaña y filtros
   const [tabActiva, setTabActiva] = useState<"en_ruta" | "entregados" | "todos">("en_ruta");
@@ -166,6 +181,31 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
       unsubTurnos();
     };
   }, [clienteActual]);
+
+  // Cargar lista completa de mensajeros de este comercio (activos e históricos del día)
+  useEffect(() => {
+    let activo = true;
+    async function cargarMensajeros() {
+      if (!clienteActual) return;
+      setCargandoMensajeros(true);
+      try {
+        const lista = await leerMensajerosDeComercio(clienteActual);
+        if (activo) {
+          setMensajerosComercio(lista);
+        }
+      } catch (e) {
+        console.error("Error cargando mensajeros de comercio", e);
+      } finally {
+        if (activo) setCargandoMensajeros(false);
+      }
+    }
+    cargarMensajeros();
+    const timer = setInterval(cargarMensajeros, 7000);
+    return () => {
+      activo = false;
+      clearInterval(timer);
+    };
+  }, [clienteActual, turnosActivos]);
 
   // Identificar el mensajero en turno activo para este comercio
   const mensajeroEnSede = useMemo(() => {
@@ -360,6 +400,19 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
     );
     if (tel) {
       window.open(`https://wa.me/57${tel}?text=${texto}`, "_blank");
+    } else {
+      window.open(`https://wa.me/?text=${texto}`, "_blank");
+    }
+  }
+
+  // Contactar directamente a cualquier mensajero del comercio
+  function contactarMensajeroDirecto(tel?: string, nombre?: string) {
+    const cleanTel = (tel || "").replace(/[^0-9]/g, "");
+    const texto = encodeURIComponent(
+      `¡Hola ${nombre || "compañero"}! Te escribimos desde *${clienteActual}* sobre las entregas de hoy.`
+    );
+    if (cleanTel) {
+      window.open(`https://wa.me/57${cleanTel}?text=${texto}`, "_blank");
     } else {
       window.open(`https://wa.me/?text=${texto}`, "_blank");
     }
@@ -687,106 +740,347 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
           </div>
         )}
 
-        {/* Tarjeta de Mensajero en Turno Activo en Sede */}
+        {/* ======================================================== */}
+        {/* SECCIÓN: MENSAJEROS Y TURNOS EN SEDE (ACTIVOS E HISTORIAL) */}
+        {/* ======================================================== */}
         <div
-          id="card-mensajero-sede"
+          id="seccion-mensajeros-comercio"
           style={{
             ...cardStyle,
-            padding: 12,
-            background: mensajeroEnSede ? "#F0FDF4" : "#F8FAFC",
-            border: `1.5px solid ${mensajeroEnSede ? "#86EFAC" : TOKENS.line}`,
+            padding: "16px 18px",
+            background: "#FAFAFA",
+            border: `1.5px solid ${TOKENS.line}`,
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <div
                 style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 18,
-                  background: mensajeroEnSede ? TOKENS.green : "#94A3B8",
-                  color: "#fff",
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
+                  background: "#EEF2FF",
+                  color: TOKENS.blue,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  position: "relative",
                 }}
               >
-                <Bike size={20} />
-                {mensajeroEnSede && (
-                  <span
-                    style={{
-                      position: "absolute",
-                      top: -2,
-                      right: -2,
-                      width: 10,
-                      height: 10,
-                      borderRadius: 5,
-                      background: "#22C55E",
-                      border: "2px solid #fff",
-                    }}
-                  />
-                )}
+                <Bike size={18} />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 600, color: TOKENS.muted, textTransform: "uppercase" }}>
-                  {mensajeroEnSede ? "Mensajero Asignado en Sede" : "Sin Mensajero en Sede"}
-                </div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: TOKENS.ink }}>
-                  {mensajeroEnSede ? mensajeroEnSede.nombreCompleto : "No hay turno activo para tu sede"}
-                </div>
+                <h3 style={{ fontSize: 13.5, fontWeight: 700, color: TOKENS.ink, margin: 0 }}>
+                  Mensajeros y Turnos en Sede
+                </h3>
+                <p style={{ fontSize: 11.5, color: TOKENS.muted, margin: 0 }}>
+                  Personal activo o con turno iniciado en tu comercio
+                </p>
               </div>
             </div>
 
-            {mensajeroEnSede ? (
-              <div style={{ display: "flex", gap: 6 }}>
-                {mensajeroEnSede.telefono && (
-                  <a
-                    href={`tel:${mensajeroEnSede.telefono}`}
-                    title="Llamar al mensajero"
-                    style={{
-                      ...iconBtn,
-                      background: "#fff",
-                      color: TOKENS.blue,
-                      border: `1px solid ${TOKENS.line}`,
-                      textDecoration: "none",
-                    }}
-                  >
-                    <Phone size={14} />
-                  </a>
-                )}
-                <button
-                  onClick={contactarMensajeroWhatsApp}
-                  title="Escribir por WhatsApp"
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {mensajerosComercio.some((m) => m.enTurnoActivo) ? (
+                <span
                   style={{
-                    ...iconBtn,
-                    background: "#22C55E",
-                    color: "#fff",
-                    border: "none",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    background: "#DCFCE7",
+                    color: "#166534",
+                    border: "1px solid #BBF7D0",
+                    padding: "3px 8px",
+                    borderRadius: 12,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
                   }}
                 >
-                  <MessageSquare size={14} />
-                </button>
-              </div>
-            ) : (
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: 4,
+                      background: "#22C55E",
+                      display: "inline-block",
+                      boxShadow: "0 0 0 2px rgba(34, 197, 94, 0.3)",
+                    }}
+                  />
+                  {mensajerosComercio.filter((m) => m.enTurnoActivo).length} Activo(s) en Sede
+                </span>
+              ) : (
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    background: "#F1F5F9",
+                    color: TOKENS.muted,
+                    padding: "3px 8px",
+                    borderRadius: 12,
+                  }}
+                >
+                  Sin mensajero activo ahora
+                </span>
+              )}
+
               <button
                 id="btn-solicitar-apoyo"
+                type="button"
                 onClick={solicitarMensajeroCentral}
                 style={{
                   ...primaryBtnSm,
                   background: TOKENS.blue,
-                  padding: "6px 10px",
+                  padding: "5px 9px",
                   fontSize: 11,
                   display: "flex",
                   alignItems: "center",
                   gap: 4,
                 }}
+                title="Solicitar apoyo a la central de despacho"
               >
                 <Phone size={12} />
-                Solicitar a Central
+                <span>Solicitar a Central</span>
               </button>
-            )}
+            </div>
           </div>
+
+          {/* Lista de Mensajeros */}
+          {mensajerosComercio.length === 0 ? (
+            <div
+              style={{
+                background: "#fff",
+                border: `1px dashed ${TOKENS.line}`,
+                borderRadius: 10,
+                padding: "16px 14px",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                textAlign: "center",
+                gap: 6,
+              }}
+            >
+              <UserCheck size={26} color={TOKENS.muted} />
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: TOKENS.ink }}>
+                No hay mensajeros registrados con turno en tu sede hoy
+              </div>
+              <div style={{ fontSize: 11.5, color: TOKENS.muted, maxWidth: 440 }}>
+                Cuando un mensajero seleccione <strong>"{clienteActual}"</strong> al iniciar su jornada en su aplicación móvil, aparecerá aquí inmediatamente con su hora de inicio, foto de sede y contacto directo.
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(290px, 1fr))",
+                gap: 10,
+              }}
+            >
+              {mensajerosComercio.map((m) => {
+                const nombreCompleto = m.nombres
+                  ? `${m.nombres} ${m.apellidos || ""}`.trim()
+                  : `@${m.usuario}`;
+
+                // Formatear hora de inicio
+                let horaInicioStr = "";
+                let tiempoTranscurridoStr = "";
+                if (m.turnoActivo?.inicioTs) {
+                  const inicioDate = new Date(m.turnoActivo.inicioTs);
+                  horaInicioStr = inicioDate.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+                  const mins = Math.floor((Date.now() - m.turnoActivo.inicioTs) / (1000 * 60));
+                  const h = Math.floor(mins / 60);
+                  const remMins = mins % 60;
+                  tiempoTranscurridoStr = h > 0 ? `${h}h ${remMins}m` : `${remMins} min`;
+                } else if (m.turnosHoy.length > 0) {
+                  const ultimo = m.turnosHoy[m.turnosHoy.length - 1];
+                  const inicioDate = new Date(ultimo.inicioTs);
+                  horaInicioStr = inicioDate.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+                }
+
+                return (
+                  <div
+                    key={m.usuario}
+                    id={`card-mensajero-comercio-${m.usuario}`}
+                    style={{
+                      background: m.enTurnoActivo ? "#F0FDF4" : "#FFFFFF",
+                      border: `1.5px solid ${m.enTurnoActivo ? "#86EFAC" : TOKENS.line}`,
+                      borderRadius: 12,
+                      padding: "12px 14px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 10,
+                      boxShadow: m.enTurnoActivo ? "0 2px 8px rgba(34, 197, 94, 0.1)" : "none",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <div
+                          style={{
+                            width: 38,
+                            height: 38,
+                            borderRadius: 19,
+                            background: m.enTurnoActivo ? TOKENS.green : "#94A3B8",
+                            color: "#fff",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            position: "relative",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Bike size={20} />
+                          {m.enTurnoActivo && (
+                            <span
+                              style={{
+                                position: "absolute",
+                                top: -2,
+                                right: -2,
+                                width: 10,
+                                height: 10,
+                                borderRadius: 5,
+                                background: "#22C55E",
+                                border: "2px solid #fff",
+                              }}
+                            />
+                          )}
+                        </div>
+
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <span style={{ fontSize: 13, fontWeight: 700, color: TOKENS.ink }}>
+                              {nombreCompleto}
+                            </span>
+                            <span style={{ fontSize: 11, color: TOKENS.muted, fontWeight: 500 }}>
+                              (@{m.usuario})
+                            </span>
+                          </div>
+
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
+                            {m.enTurnoActivo ? (
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  color: "#166534",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                }}
+                              >
+                                🟢 En turno activo {horaInicioStr ? `(desde ${horaInicioStr})` : ""}
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: 10.5, color: TOKENS.muted, fontWeight: 500 }}>
+                                ⚪ Turno finalizado hoy
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Botones de Contacto Directo */}
+                      <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
+                        {m.telefono && (
+                          <a
+                            href={`tel:${m.telefono}`}
+                            title={`Llamar a ${nombreCompleto}`}
+                            style={{
+                              ...iconBtn,
+                              width: 30,
+                              height: 30,
+                              background: "#fff",
+                              color: TOKENS.blue,
+                              border: `1px solid ${TOKENS.line}`,
+                              textDecoration: "none",
+                            }}
+                          >
+                            <Phone size={13} />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => contactarMensajeroDirecto(m.telefono, nombreCompleto)}
+                          title={`Escribir por WhatsApp a ${nombreCompleto}`}
+                          style={{
+                            ...iconBtn,
+                            width: 30,
+                            height: 30,
+                            background: "#22C55E",
+                            color: "#fff",
+                            border: "none",
+                          }}
+                        >
+                          <MessageSquare size={13} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Fila de detalles: tiempo en curso, foto del punto y pedidos asignados */}
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        paddingTop: 8,
+                        borderTop: `1px solid ${m.enTurnoActivo ? "#DCFCE7" : TOKENS.line}`,
+                        fontSize: 11,
+                        color: TOKENS.muted,
+                        flexWrap: "wrap",
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        {tiempoTranscurridoStr && (
+                          <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            <Clock size={12} color={TOKENS.blue} />
+                            <span>En sede: <strong>{tiempoTranscurridoStr}</strong></span>
+                          </span>
+                        )}
+
+                        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <Package size={12} color="#64748B" />
+                          <span>{m.pedidosAsignadosHoyCount} pedido(s) asignados</span>
+                        </span>
+                      </div>
+
+                      {/* Foto del Punto de Partida si fue tomada al iniciar turno */}
+                      {m.fotoPunto ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFotoModal({
+                              url: m.fotoPunto!,
+                              titulo: `Punto de Partida / Sede - ${nombreCompleto}`,
+                            })
+                          }
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            background: "#EEF2FF",
+                            border: "1px solid #C7D2FE",
+                            borderRadius: 6,
+                            padding: "3px 6px",
+                            color: TOKENS.blue,
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <Camera size={12} />
+                          <span>Ver Foto Sede</span>
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 10, color: "#94A3B8" }}>
+                          Sin foto de sede
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Métricas Rápidas del Día */}

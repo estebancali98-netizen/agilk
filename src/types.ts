@@ -15,6 +15,8 @@ export interface UserProfile {
 export interface Cliente {
   tarifaHora: number;
   direccion?: string;
+  usuarioPortal?: string;
+  clavePortal?: string;
 }
 
 export interface TurnoRegistro {
