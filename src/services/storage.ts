@@ -18,6 +18,7 @@ import {
   ConfiguracionFotos,
   CONFIG_FOTOS_DEFAULT,
   Pedido,
+  PedidoCliente,
   NovedadItem,
   TipoNovedad,
   TurnoActivoState,
@@ -506,6 +507,113 @@ export async function leerNovedades(usuario?: string): Promise<NovedadItem[]> {
   return lista;
 }
 
+// --------------------------------------------------------
+// GESTIÓN DE PEDIDOS DESDE EL MÓDULO DE CLIENTES / COMERCIOS
+// --------------------------------------------------------
+export async function leerPedidosComercio(cliente: string): Promise<PedidoCliente[]> {
+  return leerLista<PedidoCliente>(`agilk-pedidos-comercio:${cliente}`);
+}
+
+export async function guardarPedidosComercio(cliente: string, pedidos: PedidoCliente[]): Promise<boolean> {
+  return guardarLista<PedidoCliente>(`agilk-pedidos-comercio:${cliente}`, pedidos);
+}
+
+export async function crearPedidoComercio(
+  cliente: string,
+  datos: Omit<PedidoCliente, "id" | "creadoTs">
+): Promise<PedidoCliente> {
+  const ts = Date.now();
+  const id = `ped_cl_${ts}_${Math.random().toString(36).substring(2, 6)}`;
+  const nuevo: PedidoCliente = {
+    ...datos,
+    id,
+    cliente,
+    creadoTs: ts,
+    salidaTs: datos.mensajeroAsignado ? ts : undefined,
+    estado: datos.mensajeroAsignado ? "en_ruta" : (datos.estado || "pendiente"),
+  };
+
+  const lista = await leerPedidosComercio(cliente);
+  const nuevaLista = [nuevo, ...lista];
+  await guardarPedidosComercio(cliente, nuevaLista);
+
+  // Si hay un mensajero asignado, agregarlo a su lista de pedidos de ruta
+  if (datos.mensajeroAsignado) {
+    try {
+      const pedidosMensajero = await leerLista<Pedido>(`agilk-pedidos-locales:${datos.mensajeroAsignado}`);
+      const maxId = Math.max(0, ...pedidosMensajero.map((p) => p.id)) + 1;
+      const pedidoParaMensajero: Pedido = {
+        id: maxId,
+        destino: nuevo.destino,
+        nota: [
+          nuevo.destinatarioNombre ? `Dest: ${nuevo.destinatarioNombre}` : "",
+          nuevo.destinatarioTelefono ? `Tel: ${nuevo.destinatarioTelefono}` : "",
+          nuevo.numeroFactura ? `#${nuevo.numeroFactura}` : "",
+          nuevo.valorCobrar ? `Cobrar: $${nuevo.valorCobrar}` : "",
+          nuevo.nota || "",
+        ].filter(Boolean).join(" · "),
+        cliente,
+        metodoPago: nuevo.metodoPago,
+        foto: null,
+        fotoDatafono: null,
+        observacion: null,
+        observacionTs: null,
+        novedades: [],
+        estado: "saliendo",
+        salidaTs: ts,
+        entregaTs: null,
+      };
+      await guardarLista(`agilk-pedidos-locales:${datos.mensajeroAsignado}`, [pedidoParaMensajero, ...pedidosMensajero]);
+    } catch (e) {
+      console.warn("No se pudo sincronizar automáticamente con el mensajero:", e);
+    }
+  }
+
+  // Notificación al sistema / admin
+  try {
+    const notificaciones = await leerNotificaciones();
+    const notif: NotificacionItem = {
+      id: `notif_ped_cl_${id}`,
+      tipo: "entrega_completada",
+      titulo: `Nuevo pedido de comercio: ${cliente}`,
+      mensaje: `${cliente} ha solicitado entrega a ${nuevo.destino} (${nuevo.metodoPago})${nuevo.valorCobrar ? ` - Cobro: $${nuevo.valorCobrar}` : ""}`,
+      usuario: datos.mensajeroAsignado || cliente,
+      cliente,
+      destino: nuevo.destino,
+      fechaIso: new Date(ts).toISOString(),
+      leida: false,
+      prioridad: "info",
+    };
+    await guardarNotificaciones([notif, ...notificaciones]);
+    const cfg = await leerConfiguracionNotificaciones();
+    if (cfg.alertaSonora) {
+      reproducirSonidoNotificacion();
+    }
+  } catch (err) {
+    console.warn("Aviso al notificar pedido:", err);
+  }
+
+  return nuevo;
+}
+
+export async function actualizarPedidoComercio(
+  cliente: string,
+  pedidoId: string,
+  cambios: Partial<PedidoCliente>
+): Promise<boolean> {
+  const lista = await leerPedidosComercio(cliente);
+  const index = lista.findIndex((p) => p.id === pedidoId);
+  if (index === -1) return false;
+  lista[index] = { ...lista[index], ...cambios };
+  return guardarPedidosComercio(cliente, lista);
+}
+
+export async function eliminarPedidoComercio(cliente: string, pedidoId: string): Promise<boolean> {
+  const lista = await leerPedidosComercio(cliente);
+  const nueva = lista.filter((p) => p.id !== pedidoId);
+  return guardarPedidosComercio(cliente, nueva);
+}
+
 export async function eliminarMensajero(usuario: string): Promise<boolean> {
   try {
     const lista = await leerLista<string>("agilk-mensajeros");
@@ -754,6 +862,22 @@ export async function inicializarDatosDemo(): Promise<void> {
       cuentasModificadas = true;
     }
 
+    // Crear cuentas demo de cliente comercial
+    if (!cuentas["cliente_casona"]) {
+      cuentas["cliente_casona"] = {
+        hash: hashSimple("123456"),
+        rol: "cliente",
+      };
+      cuentasModificadas = true;
+    }
+    if (!cuentas["cliente_sanjorge"]) {
+      cuentas["cliente_sanjorge"] = {
+        hash: hashSimple("123456"),
+        rol: "cliente",
+      };
+      cuentasModificadas = true;
+    }
+
     if (cuentasModificadas) {
       await guardarObjeto("agilk-cuentas", cuentas);
     }
@@ -893,6 +1017,67 @@ export async function inicializarDatosDemo(): Promise<void> {
           duracionMin: 15,
           fecha: new Date(ahora - 3 * diaMs - 1000 * 60 * 60 * 2).toISOString(),
         });
+      }
+
+      // Inicializar pedidos de comercio demo para Restaurante La Casona si aún no existen
+      const pedidosCasona = await leerPedidosComercio("Restaurante La Casona");
+      if (pedidosCasona.length === 0) {
+        const ahora = Date.now();
+        await guardarPedidosComercio("Restaurante La Casona", [
+          {
+            id: "ped_cl_demo_1",
+            cliente: "Restaurante La Casona",
+            destino: "Calle 72 # 10-34, Of 502",
+            destinatarioNombre: "Dra. Carolina Martínez",
+            destinatarioTelefono: "3119876543",
+            numeroFactura: "FAC-1082",
+            metodoPago: "efectivo",
+            valorCobrar: 48000,
+            vueltasDe: "50000",
+            tipoPaquete: "Alimentos calientes",
+            prioridad: "normal",
+            nota: "Llevar cambio de $50.000, solicitar firma en portería",
+            estado: "entregado",
+            mensajeroAsignado: "carlos",
+            creadoTs: ahora - 1000 * 60 * 75,
+            salidaTs: ahora - 1000 * 60 * 60,
+            entregaTs: ahora - 1000 * 60 * 38,
+            duracionMin: 22,
+          },
+          {
+            id: "ped_cl_demo_2",
+            cliente: "Restaurante La Casona",
+            destino: "Carrera 15 # 85-20, Apto 301",
+            destinatarioNombre: "Juan Sebastián Rojas",
+            destinatarioTelefono: "3154321098",
+            numeroFactura: "FAC-1083",
+            metodoPago: "transferencia",
+            valorCobrar: 62000,
+            tipoPaquete: "Alimentos calientes",
+            prioridad: "urgente",
+            nota: "Timbrar citófono 301. Pago ya verificado por Nequi",
+            estado: "en_ruta",
+            mensajeroAsignado: "carlos",
+            creadoTs: ahora - 1000 * 60 * 35,
+            salidaTs: ahora - 1000 * 60 * 20,
+            duracionMin: 20,
+          },
+          {
+            id: "ped_cl_demo_3",
+            cliente: "Restaurante La Casona",
+            destino: "Calle 93 # 14-20, Piso 4",
+            destinatarioNombre: "Mariana Silva",
+            destinatarioTelefono: "3208765432",
+            numeroFactura: "FAC-1084",
+            metodoPago: "datafono",
+            valorCobrar: 85000,
+            tipoPaquete: "Combo ejecutivo gourmet",
+            prioridad: "normal",
+            nota: "Llevar datáfono inalámbrico cargado",
+            estado: "pendiente",
+            creadoTs: ahora - 1000 * 60 * 12,
+          },
+        ]);
       }
 
       // Inicializar notificaciones demo si aún no existen

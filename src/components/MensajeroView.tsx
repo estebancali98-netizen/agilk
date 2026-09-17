@@ -25,7 +25,14 @@ import {
   CreditCard,
   Eye,
   Check,
+  Search,
+  Download,
+  FileText,
+  Share2,
+  Send,
+  Smartphone,
 } from "lucide-react";
+import { jsPDF } from "jspdf";
 import { Pedido, UbicacionCoords, TipoNovedad } from "../types";
 import {
   Logo,
@@ -48,6 +55,7 @@ import {
   fotoRemoveBtn,
   tabsRow,
   tabBtn,
+  CopyrightFooter,
 } from "./Common";
 import {
   leerClientes,
@@ -61,6 +69,8 @@ import {
   suscribirListaAppData,
   suscribirObjetoAppData,
   leerConfiguracionFotos,
+  leerPedidosComercio,
+  actualizarPedidoComercio,
 } from "../services/storage";
 import { comprimirImagen } from "../utils/imageCompressor";
 import { calcularEstimacionEntrega, EstimacionRuta } from "../utils/geoUtils";
@@ -130,6 +140,17 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   const [notaNovedad, setNotaNovedad] = useState("");
   const [guardandoNovedad, setGuardandoNovedad] = useState(false);
 
+  // Búsqueda dinámica y filtros operativos
+  const [busqueda, setBusqueda] = useState("");
+  const [filtroPago, setFiltroPago] = useState<string>("todos");
+  const [filtroTipo, setFiltroTipo] = useState<"todos" | "activos" | "entregados" | "novedades">("todos");
+  const [toastExito, setToastExito] = useState<string | null>(null);
+
+  function mostrarToast(msg: string) {
+    setToastExito(msg);
+    setTimeout(() => setToastExito(null), 3500);
+  }
+
   const [reloadTick, setReloadTick] = useState(0);
 
   const idRef = useRef(1);
@@ -155,6 +176,235 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       : undefined;
     return calcularEstimacionEntrega(destino, coords, direccionOrigen);
   }, [destino, coords, cliente, clientesDisponibles]);
+
+  // Métricas en tiempo real de la jornada para el mensajero
+  const metricasJornada = useMemo(() => {
+    const entregados = pedidos.filter((p) => p.estado === "entregado");
+    const activosCount = pedidos.filter((p) => p.estado === "saliendo").length;
+    const conNovedadCount = pedidos.filter((p) => p.observacion || (p.novedades && p.novedades.length > 0)).length;
+
+    let tiempoTotalMin = 0;
+    let efectivoCount = 0;
+    let datafonoCount = 0;
+    let transferenciaCount = 0;
+
+    entregados.forEach((p) => {
+      if (p.salidaTs && p.entregaTs) {
+        tiempoTotalMin += Math.max(1, Math.round((p.entregaTs - p.salidaTs) / 60000));
+      } else {
+        tiempoTotalMin += 20;
+      }
+      if (p.metodoPago === "efectivo") efectivoCount++;
+      else if (p.metodoPago === "datafono") datafonoCount++;
+      else if (p.metodoPago === "transferencia") transferenciaCount++;
+    });
+
+    const tiempoPromedioMin = entregados.length > 0 ? Math.round(tiempoTotalMin / entregados.length) : 0;
+
+    return {
+      totalPedidos: pedidos.length,
+      activosCount,
+      entregadosCount: entregados.length,
+      conNovedadCount,
+      tiempoPromedioMin,
+      efectivoCount,
+      datafonoCount,
+      transferenciaCount,
+    };
+  }, [pedidos]);
+
+  // Lista filtrada por búsqueda, estado y método de pago
+  const pedidosFiltrados = useMemo(() => {
+    return pedidos.filter((p) => {
+      // Filtro de pestaña principal
+      if (vista === "activos" && p.estado !== "saliendo") return false;
+      if (vista === "historial" && p.estado !== "entregado") return false;
+
+      // Filtro adicional por tipo
+      if (filtroTipo === "con_novedad" && !p.observacion && (!p.novedades || p.novedades.length === 0)) {
+        return false;
+      }
+
+      // Filtro por método de pago
+      if (filtroPago !== "todos" && p.metodoPago !== filtroPago) {
+        return false;
+      }
+
+      // Filtro de texto libre
+      if (!busqueda.trim()) return true;
+      const q = busqueda.toLowerCase().trim();
+      const coincideDestino = p.destino.toLowerCase().includes(q);
+      const coincideNota = (p.nota || "").toLowerCase().includes(q);
+      const coincideCliente = (p.cliente || "").toLowerCase().includes(q);
+      const coincideObs = (p.observacion || "").toLowerCase().includes(q);
+
+      return coincideDestino || coincideNota || coincideCliente || coincideObs;
+    });
+  }, [pedidos, vista, filtroTipo, filtroPago, busqueda]);
+
+  // Exportar entregas a CSV
+  function exportarTurnoCSV() {
+    if (pedidos.length === 0) {
+      alert("No hay pedidos registrados en tu turno.");
+      return;
+    }
+    const headers = ["ID", "Destino", "Cliente", "Metodo_Pago", "Estado", "Salida", "Entrega", "Duracion_Min", "Nota", "Novedad"];
+    const rows = pedidos.map((p) => {
+      const horaSalida = hora(p.salidaTs);
+      const horaEntrega = hora(p.entregaTs);
+      const durMin = p.salidaTs && p.entregaTs ? Math.round((p.entregaTs - p.salidaTs) / 60000) : "";
+      return [
+        p.id,
+        `"${p.destino.replace(/"/g, '""')}"`,
+        `"${(p.cliente || "").replace(/"/g, '""')}"`,
+        p.metodoPago,
+        p.estado,
+        `"${horaSalida}"`,
+        `"${horaEntrega}"`,
+        durMin,
+        `"${(p.nota || "").replace(/"/g, '""')}"`,
+        `"${(p.observacion || "").replace(/"/g, '""')}"`,
+      ].join(",");
+    });
+
+    const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", `Mi_Turno_${nombre}_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    mostrarToast("Entregas exportadas a CSV con éxito");
+  }
+
+  // Generar reporte de liquidación / cuadre en PDF para el mensajero
+  function exportarLiquidacionPDF() {
+    if (pedidos.length === 0) {
+      alert("No hay entregas registradas para generar liquidación.");
+      return;
+    }
+
+    const doc = new jsPDF();
+    const hoyStr = new Date().toLocaleDateString("es-CO", { year: "numeric", month: "long", day: "numeric" });
+
+    // Cabecera Ágil-K
+    doc.setFillColor(18, 62, 143);
+    doc.rect(0, 0, 210, 26, "F");
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(15);
+    doc.text("ÁGIL-K · LIQUIDACIÓN INDIVIDUAL DE TURNO", 14, 17);
+
+    doc.setFontSize(9.5);
+    doc.setFont("helvetica", "normal");
+    doc.text(`Fecha: ${hoyStr}`, 155, 17);
+
+    // Datos del mensajero
+    doc.setTextColor(17, 24, 39);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.text(`Mensajero: ${nombre}`, 14, 36);
+
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(107, 114, 128);
+    doc.text(`Sede / Cliente Asignado: ${cliente || "Directo / Multisede"} | Turno: ${turnoActivo ? "Activo en curso" : "Cerrado"}`, 14, 42);
+
+    // Resumen métricas
+    doc.setFillColor(243, 245, 249);
+    doc.setDrawColor(225, 230, 239);
+    doc.roundedRect(14, 48, 182, 20, 3, 3, "FD");
+
+    doc.setTextColor(17, 24, 39);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.text(`Total Entregas: ${metricasJornada.entregadosCount}`, 20, 58);
+    doc.text(`En Ruta: ${metricasJornada.activosCount}`, 70, 58);
+    doc.text(`Tiempo Promedio: ${metricasJornada.tiempoPromedioMin} min`, 110, 58);
+    doc.text(`Novedades: ${metricasJornada.conNovedadCount}`, 160, 58);
+
+    doc.setFontSize(8.5);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(107, 114, 128);
+    doc.text(`Efectivo: ${metricasJornada.efectivoCount} entregas  |  Datáfono: ${metricasJornada.datafonoCount} entregas  |  Transferencia: ${metricasJornada.transferenciaCount} entregas`, 20, 64);
+
+    // Tabla de entregas
+    let y = 78;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(10, 40, 97);
+    doc.text("#", 14, y);
+    doc.text("Salida", 22, y);
+    doc.text("Entrega", 36, y);
+    doc.text("Destino", 52, y);
+    doc.text("Cliente / Sede", 115, y);
+    doc.text("Pago", 160, y);
+    doc.text("Estado", 185, y);
+
+    doc.setDrawColor(18, 62, 143);
+    doc.line(14, y + 2, 196, y + 2);
+    y += 7;
+
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(17, 24, 39);
+
+    pedidos.forEach((p, idx) => {
+      if (y > 275) {
+        doc.addPage();
+        y = 20;
+      }
+      doc.text(`${idx + 1}`, 14, y);
+      doc.text(hora(p.salidaTs) || "-", 22, y);
+      doc.text(hora(p.entregaTs) || "-", 36, y);
+      doc.text(p.destino.slice(0, 32), 52, y);
+      doc.text((p.cliente || "Directo").slice(0, 22), 115, y);
+      doc.text(p.metodoPago.toUpperCase().slice(0, 10), 160, y);
+      doc.text(p.estado.toUpperCase().slice(0, 10), 185, y);
+      y += 6;
+    });
+
+    doc.setFontSize(8);
+    doc.setTextColor(156, 163, 175);
+    doc.text("Ágil-K Logística · © Juan Esteban Rodríguez Ariza · Cali, Colombia", 14, 290);
+
+    doc.save(`Liquidacion_${nombre}_${new Date().toISOString().slice(0, 10)}.pdf`);
+    mostrarToast("Liquidación en PDF generada exitosamente");
+  }
+
+  // Compartir resumen de entregas por WhatsApp
+  function compartirResumenWhatsApp() {
+    const texto = encodeURIComponent(
+      `🛵 *REPORTE DE TURNO · ÁGIL-K*\n` +
+      `👤 *Mensajero:* ${nombre}\n` +
+      `🏢 *Sede/Cliente:* ${cliente || "General"}\n` +
+      `📅 *Fecha:* ${new Date().toLocaleDateString("es-CO")}\n\n` +
+      `📦 *Total Pedidos:* ${metricasJornada.totalPedidos}\n` +
+      `✅ *Entregas Completadas:* ${metricasJornada.entregadosCount}\n` +
+      `⏳ *En Ruta Actualmente:* ${metricasJornada.activosCount}\n` +
+      `⚡ *Tiempo Promedio:* ${metricasJornada.tiempoPromedioMin} min\n` +
+      `💵 *Efectivo:* ${metricasJornada.efectivoCount} pedidos\n` +
+      `💳 *Datáfono:* ${metricasJornada.datafonoCount} pedidos\n` +
+      `📲 *Transferencia:* ${metricasJornada.transferenciaCount} pedidos\n` +
+      (metricasJornada.conNovedadCount > 0 ? `⚠️ *Novedades Reportadas:* ${metricasJornada.conNovedadCount}\n` : "") +
+      `\n¡Gracias por tu jornada!`
+    );
+    window.open(`https://wa.me/?text=${texto}`, "_blank");
+  }
+
+  // Avisar al cliente o destinatario por WhatsApp
+  function contactarClienteWhatsApp(p: Pedido) {
+    const texto = encodeURIComponent(
+      `¡Hola! 👋 Te saluda tu mensajero *${nombre}* de Ágil-K 🛵.\n` +
+      `Voy en camino con tu entrega de *${p.cliente || "nuestra sede"}* hacia:\n` +
+      `📍 ${p.destino}\n` +
+      `💳 Método de pago: ${p.metodoPago.toUpperCase()}\n` +
+      `Estaré llegando en aproximadamente ${p.tiempoEstimadoMin || 15} minutos. ¡Cualquier indicación quedo atento!`
+    );
+    window.open(`https://wa.me/?text=${texto}`, "_blank");
+  }
 
   // Sincronización en tiempo real con Firebase Firestore
   useEffect(() => {
@@ -458,6 +708,33 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       novedades: pedido.novedades,
       fecha: new Date(finTs).toISOString(),
     });
+
+    // Sincronización automática con el módulo de clientes/comercios
+    const clienteNombre = pedido.cliente || cliente;
+    if (clienteNombre) {
+      try {
+        const pedidosComercio = await leerPedidosComercio(clienteNombre);
+        const match = pedidosComercio.find(
+          (pc) =>
+            pc.estado === "en_ruta" &&
+            (pc.destino.toLowerCase().includes(pedido.destino.toLowerCase().slice(0, 14)) ||
+              pedido.destino.toLowerCase().includes(pc.destino.toLowerCase().slice(0, 14)))
+        );
+        if (match) {
+          await actualizarPedidoComercio(clienteNombre, match.id, {
+            estado: "entregado",
+            entregaTs: finTs,
+            duracionMin,
+            foto: pedido.foto,
+            fotoDatafono: pedido.fotoDatafono,
+          });
+        }
+      } catch (err) {
+        console.warn("Aviso al sincronizar entrega con el comercio:", err);
+      }
+    }
+
+    mostrarToast(`¡Entrega completada con éxito! (${duracionMin} min)`);
     setReloadTick((t) => t + 1);
   }
 
@@ -1231,7 +1508,160 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
           </div>
         )}
 
-        {/* Tabs: Activos e Historial (Rendimiento eliminado a petición) */}
+        {/* Notificación Toast Temporal */}
+        {toastExito && (
+          <div
+            id="mensajero-toast-exito"
+            style={{
+              background: TOKENS.green,
+              color: "#fff",
+              padding: "10px 14px",
+              borderRadius: 10,
+              fontSize: 12,
+              fontWeight: 600,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              boxShadow: "0 4px 12px rgba(22, 101, 52, 0.25)",
+              animation: "fadeIn 0.2s ease",
+            }}
+          >
+            <CheckCircle2 size={16} />
+            <span>{toastExito}</span>
+          </div>
+        )}
+
+        {/* Métricas en Vivo de la Jornada del Mensajero */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }} id="mensajero-metricas-grid">
+          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center" }}>
+            <div style={{ fontSize: 10, color: TOKENS.muted, fontWeight: 600 }}>Total</div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: TOKENS.blueDeep }}>{metricasJornada.totalPedidos}</div>
+          </div>
+          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center", background: "#DBEAFE" }}>
+            <div style={{ fontSize: 10, color: "#1E40AF", fontWeight: 600 }}>En Ruta</div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: "#1D4ED8" }}>{metricasJornada.activosCount}</div>
+          </div>
+          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center", background: "#DCFCE7" }}>
+            <div style={{ fontSize: 10, color: "#15803D", fontWeight: 600 }}>Entregados</div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: "#166534" }}>{metricasJornada.entregadosCount}</div>
+          </div>
+          <div style={{ ...cardStyle, padding: "8px 6px", textAlign: "center", background: "#FEF3C7" }}>
+            <div style={{ fontSize: 10, color: "#B45309", fontWeight: 600 }}>Promedio</div>
+            <div style={{ fontSize: 14, fontWeight: 800, color: "#92400E" }}>
+              {metricasJornada.tiempoPromedioMin > 0 ? `${metricasJornada.tiempoPromedioMin}m` : "-"}
+            </div>
+          </div>
+        </div>
+
+        {/* Herramientas Rápidas del Mensajero (Exportar, Liquidación PDF, WhatsApp) */}
+        <div style={{ display: "flex", gap: 8 }} id="mensajero-toolbar">
+          <button
+            id="btn-mensajero-compartir-whatsapp"
+            onClick={compartirResumenWhatsApp}
+            title="Compartir resumen de entregas por WhatsApp"
+            style={{
+              ...primaryBtnSm,
+              background: "#25D366",
+              flex: 1.2,
+              justifyContent: "center",
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+              fontSize: 11.5,
+              padding: "8px 10px",
+            }}
+          >
+            <Share2 size={14} />
+            <span>Compartir WhatsApp</span>
+          </button>
+
+          <button
+            id="btn-mensajero-exportar-pdf"
+            onClick={exportarLiquidacionPDF}
+            title="Descargar Liquidación Individual en PDF"
+            style={{
+              ...primaryBtnSm,
+              background: "#fff",
+              color: TOKENS.red,
+              border: `1px solid ${TOKENS.line}`,
+              flex: 1,
+              justifyContent: "center",
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              fontSize: 11.5,
+              padding: "8px 8px",
+            }}
+          >
+            <FileText size={14} />
+            <span>Liquidación PDF</span>
+          </button>
+
+          <button
+            id="btn-mensajero-exportar-csv"
+            onClick={exportarTurnoCSV}
+            title="Exportar registros a CSV"
+            style={{
+              ...iconBtn,
+              background: "#fff",
+              color: TOKENS.ink,
+              border: `1px solid ${TOKENS.line}`,
+              width: 36,
+              height: 36,
+              borderRadius: 8,
+            }}
+          >
+            <Download size={15} />
+          </button>
+        </div>
+
+        {/* Barra de Búsqueda y Filtros de Pedidos */}
+        <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ position: "relative", flex: 1 }}>
+            <Search
+              size={14}
+              style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: TOKENS.muted }}
+            />
+            <input
+              id="input-buscar-pedidos-mensajero"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar dirección, cliente, nota..."
+              style={{ ...inputStyle, paddingLeft: 30, fontSize: 11.5, height: 34 }}
+            />
+            {busqueda && (
+              <button
+                onClick={() => setBusqueda("")}
+                style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", border: "none", background: "none", cursor: "pointer", color: TOKENS.muted }}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <select
+            id="select-filtro-pago-mensajero"
+            value={filtroPago}
+            onChange={(e) => setFiltroPago(e.target.value)}
+            style={{
+              fontSize: 11,
+              padding: "0 6px",
+              borderRadius: 8,
+              border: `1px solid ${TOKENS.line}`,
+              background: "#fff",
+              color: TOKENS.ink,
+              fontWeight: 600,
+              outline: "none",
+            }}
+          >
+            <option value="todos">Todos pagos</option>
+            <option value="efectivo">Efectivo</option>
+            <option value="datafono">Datáfono</option>
+            <option value="transferencia">Transferencia</option>
+          </select>
+        </div>
+
+        {/* Tabs: Activos e Historial */}
         <div style={tabsRow} id="mensajero-tabs">
           {[
             ["activos", `Activos (${activos.length})`],
@@ -1248,20 +1678,22 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
           ))}
         </div>
 
-        {/* Listado de pedidos activos e historial */}
+        {/* Listado de pedidos activos e historial filtrados */}
         <div
           id="pedidos-list-container"
           style={{
-            marginTop: 12,
+            marginTop: 8,
             display: "flex",
             flexDirection: "column",
             gap: 10,
             paddingBottom: 8,
           }}
         >
-          {(vista === "activos" ? activos : historial).length === 0 && (
+          {pedidosFiltrados.length === 0 && (
             <div style={emptyStyle} id="empty-pedidos-message">
-              {vista === "activos"
+              {busqueda
+                ? "No se encontraron entregas que coincidan con la búsqueda."
+                : vista === "activos"
                 ? turnoActivo
                   ? "Sin pedidos activos en ruta. Registra uno para empezar."
                   : "Inicia turno para registrar pedidos."
@@ -1269,7 +1701,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
             </div>
           )}
 
-          {(vista === "activos" ? activos : historial).map((p) => {
+          {pedidosFiltrados.map((p) => {
             const MetodoIcon = METODOS.find((m) => m.id === p.metodoPago)?.icon || Banknote;
             const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(p.destino)}`;
             const wazeUrl = `https://waze.com/ul?q=${encodeURIComponent(p.destino)}&navigate=yes`;
@@ -1447,6 +1879,29 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
                     >
                       <Navigation size={12} color="#0D9488" /> Waze
                     </a>
+                    <button
+                      type="button"
+                      id={`nav-whatsapp-btn-${p.id}`}
+                      onClick={() => contactarClienteWhatsApp(p)}
+                      title="Avisar al destinatario o cliente que vas en camino"
+                      style={{
+                        flex: 1,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 4,
+                        padding: "6px 8px",
+                        borderRadius: 6,
+                        background: "#F0FDF4",
+                        border: "1px solid #BBF7D0",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "#166534",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Smartphone size={12} color="#16A34A" /> Avisar WA
+                    </button>
                   </div>
                 )}
 
@@ -1969,6 +2424,8 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
             </div>
           </div>
         )}
+
+        <CopyrightFooter />
       </div>
     </div>
   );

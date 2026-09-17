@@ -1,6 +1,6 @@
 {
   "name": "AGILK",
-  "description": "Plataforma de gestión de mensajería, entregas, liquidación por horas y seguimiento en tiempo real.",
+  "description": "Plataforma de gestión de mensajería, módulo de comercios/clientes, liquidación y seguimiento. © Juan Esteban Rodríguez Ariza · Cali, Colombia.",
   "requestFramePermissions": ["camera", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -37,6 +37,10 @@ import {
   PackageCheck,
   ChevronRight,
   HardDrive,
+  FileSpreadsheet,
+  Share2,
+  MessageCircle,
+  Package,
 } from "lucide-react";
 import {
   UserProfile,
@@ -81,6 +85,7 @@ import {
   successBanner,
   tabsRow,
   tabBtn,
+  CopyrightFooter,
 } from "./Common";
 import {
   leerLista,
@@ -205,6 +210,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   // Pagos agrupados por Usuario y filtro de fechas para liquidar
   const [pagosPorUsuario, setPagosPorUsuario] = useState<PagoUsuarioData[]>([]);
   const [carpetasAbiertas, setCarpetasAbiertas] = useState<Record<string, boolean>>({});
+  const [detallesClienteAbierto, setDetallesClienteAbierto] = useState<Record<string, boolean>>({});
   const [copiadoUsuario, setCopiadoUsuario] = useState<string | null>(null);
   const [pagoFechaInicio, setPagoFechaInicio] = useState<string>("");
   const [pagoFechaFin, setPagoFechaFin] = useState<string>("");
@@ -344,6 +350,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
         telefono: perfil?.telefono,
         totalHoras,
         totalMonto,
+        totalEntregas: entregas.length,
         clientes: clientesDetalle,
       });
     }
@@ -702,6 +709,129 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     }));
   }
 
+  // Toggle de detalles de turnos y pedidos de un cliente específico
+  function toggleDetallesCliente(key: string) {
+    setDetallesClienteAbierto((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  }
+
+  // Compartir liquidación directamente por WhatsApp
+  function compartirWhatsApp(item: PagoUsuarioData) {
+    const nombreCompleto = item.nombres
+      ? `${item.nombres} ${item.apellidos || ""}`.trim()
+      : `@${item.usuario}`;
+
+    const periodoTexto =
+      pagoFechaInicio && pagoFechaFin
+        ? `${pagoFechaInicio} al ${pagoFechaFin}`
+        : pagoFechaInicio
+        ? `Desde ${pagoFechaInicio}`
+        : pagoFechaFin
+        ? `Hasta ${pagoFechaFin}`
+        : "Histórico acumulado";
+
+    let msg = `*LIQUIDACIÓN AGILK*\n`;
+    msg += `👤 *Mensajero:* ${nombreCompleto} (@${item.usuario})\n`;
+    if (item.cedula) msg += `🆔 *Cédula:* ${item.cedula}\n`;
+    msg += `📅 *Período:* ${periodoTexto}\n`;
+    msg += `⏱️ *Horas Totales:* ${item.totalHoras.toFixed(1)} h\n`;
+    msg += `📦 *Entregas Realizadas:* ${item.totalEntregas || 0}\n`;
+    msg += `💰 *TOTAL A PAGAR:* ${moneda(item.totalMonto)} COP\n\n`;
+    msg += `*DESGLOSE POR CLIENTE:*\n`;
+
+    if (item.clientes.length === 0) {
+      msg += `• Sin turnos con clientes en este período\n`;
+    } else {
+      item.clientes.forEach((c) => {
+        msg += `▪️ *${c.cliente}*: ${c.horas.toFixed(1)}h a ${moneda(c.tarifa)}/h = *${moneda(c.monto)} COP* (${c.turnosCount} turnos, ${(c.entregas || []).length} pedidos)\n`;
+      });
+    }
+
+    msg += `\nGenerado oficialmente por Portal AGILK · Responsabilidad y confianza.`;
+
+    const cleanPhone = item.telefono ? item.telefono.replace(/\D/g, "") : "";
+    const encoded = encodeURIComponent(msg);
+    const url = cleanPhone.length >= 7
+      ? `https://wa.me/57${cleanPhone}?text=${encoded}`
+      : `https://wa.me/?text=${encoded}`;
+    window.open(url, "_blank");
+  }
+
+  // Exportar liquidaciones a archivo CSV para Excel / Hojas de Cálculo
+  function exportarPagosCSV(filtroMensajero?: string) {
+    const data = filtroMensajero
+      ? pagosPorUsuario.filter((p) => p.usuario === filtroMensajero)
+      : pagosPorUsuario;
+
+    if (data.length === 0) {
+      alert("No hay registros de liquidación disponibles para exportar.");
+      return;
+    }
+
+    let csv = "\uFEFF"; // UTF-8 BOM para soporte de tildes y caracteres en Excel
+    csv += "REPORTE OFICIAL DE LIQUIDACIÓN AGILK\n";
+    csv += `Generado el: ${new Date().toLocaleString("es-CO")}\n`;
+    csv += `Período: ${pagoFechaInicio || "Inicio"} a ${pagoFechaFin || "Fecha Actual"}\n\n`;
+
+    // 1. Resumen por Mensajero y Cliente
+    csv += "1. RESUMEN POR MENSAJERO Y COMERCIO / CLIENTE\n";
+    csv += "Mensajero,Usuario,Cédula,Teléfono,Cliente,Tarifa_Hora_COP,Horas_Trabajadas,Turnos_Cant,Entregas_Cant,Subtotal_Monto_COP\n";
+
+    data.forEach((m) => {
+      const nombre = (m.nombres ? `${m.nombres} ${m.apellidos || ""}` : m.usuario).replace(/,/g, " ");
+      m.clientes.forEach((c) => {
+        csv += `"${nombre}","@${m.usuario}","${m.cedula || ""}","${m.telefono || ""}","${c.cliente.replace(/"/g, '""')}",${c.tarifa},${c.horas.toFixed(2)},${c.turnosCount},${(c.entregas || []).length},${Math.round(c.monto)}\n`;
+      });
+    });
+
+    // 2. Detalle de turnos
+    csv += "\n2. DETALLE DE TURNOS INDIVIDUALES\n";
+    csv += "Mensajero,Usuario,Cliente,Fecha,Hora_Inicio,Hora_Fin,Duracion_Minutos,Horas_Decimal,Tarifa_Hora,Subtotal_COP\n";
+    data.forEach((m) => {
+      const nombre = (m.nombres ? `${m.nombres} ${m.apellidos || ""}` : m.usuario).replace(/,/g, " ");
+      m.clientes.forEach((c) => {
+        c.turnos.forEach((t) => {
+          const dInicio = new Date(t.inicio);
+          const dFin = new Date(t.fin);
+          const fStr = dInicio.toLocaleDateString("es-CO");
+          const hIni = dInicio.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+          const hFin = dFin.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" });
+          const durMin = t.duracionMin || Math.round((t.fin - t.inicio) / 60000);
+          const hrs = durMin / 60;
+          const sub = Math.round(hrs * c.tarifa);
+          csv += `"${nombre}","@${m.usuario}","${c.cliente.replace(/"/g, '""')}","${fStr}","${hIni}","${hFin}",${durMin},${hrs.toFixed(2)},${c.tarifa},${sub}\n`;
+        });
+      });
+    });
+
+    // 3. Detalle de pedidos
+    csv += "\n3. DETALLE DE PEDIDOS Y ENTREGAS\n";
+    csv += "Mensajero,Usuario,Cliente,Fecha_Hora,Destino,Metodo_Pago,Duracion_Minutos\n";
+    data.forEach((m) => {
+      const nombre = (m.nombres ? `${m.nombres} ${m.apellidos || ""}` : m.usuario).replace(/,/g, " ");
+      m.clientes.forEach((c) => {
+        (c.entregas || []).forEach((e) => {
+          const fStr = e.fecha ? new Date(e.fecha).toLocaleString("es-CO") : "-";
+          csv += `"${nombre}","@${m.usuario}","${c.cliente.replace(/"/g, '""')}","${fStr}","${(e.destino || "").replace(/"/g, '""')}","${e.metodoPago || "N/A"}",${e.duracionMin || 0}\n`;
+        });
+      });
+    });
+
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const fileName = filtroMensajero
+      ? `agilk_liquidacion_${filtroMensajero}_${Date.now()}.csv`
+      : `agilk_liquidaciones_todas_${Date.now()}.csv`;
+    link.setAttribute("href", url);
+    link.setAttribute("download", fileName);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
   // Copiar resumen de liquidación de un usuario para WhatsApp
   function copiarLiquidacion(item: PagoUsuarioData) {
     const nombreCompleto = item.nombres
@@ -722,6 +852,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     if (item.cedula) texto += `🆔 *Cédula:* ${item.cedula}\n`;
     texto += `📅 *Período:* ${periodoTexto}\n`;
     texto += `⏱️ *Total Horas Trabajadas:* ${item.totalHoras.toFixed(1)} h\n`;
+    texto += `📦 *Entregas Realizadas:* ${item.totalEntregas || 0}\n`;
     texto += `💰 *TOTAL A LIQUIDAR:* ${moneda(item.totalMonto)} COP\n`;
     texto += `----------------------------------------\n`;
     texto += `📁 *CLIENTES TRABAJADOS:*\n`;
@@ -749,6 +880,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   // Totales globales para pestaña pagos
   const totalHorasGlobal = pagosPorUsuario.reduce((acc, p) => acc + p.totalHoras, 0);
   const totalMontoGlobal = pagosPorUsuario.reduce((acc, p) => acc + p.totalMonto, 0);
+  const totalEntregasGlobal = pagosPorUsuario.reduce((acc, p) => acc + (p.totalEntregas || 0), 0);
 
   return (
     <div
@@ -1975,45 +2107,93 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
               id="pagos-global-summary"
               style={{
                 borderRadius: 12,
-                padding: "12px 14px",
+                padding: "14px 16px",
                 background: "#FAFBFD",
                 border: `1px solid ${TOKENS.line}`,
                 display: "flex",
+                flexWrap: "wrap",
+                gap: 16,
                 justifyContent: "space-between",
                 alignItems: "center",
               }}
             >
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 600, color: TOKENS.muted, textTransform: "uppercase" }}>
-                  Total a liquidar {pagoFechaInicio || pagoFechaFin ? "(Período filtrado)" : "en plataforma"}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "center" }}>
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: TOKENS.muted, textTransform: "uppercase" }}>
+                    Total a liquidar {pagoFechaInicio || pagoFechaFin ? "(Período filtrado)" : "en plataforma"}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "'Space Grotesk', sans-serif",
+                      fontSize: 20,
+                      fontWeight: 700,
+                      color: TOKENS.blueDeep,
+                      marginTop: 2,
+                    }}
+                  >
+                    {moneda(totalMontoGlobal)} COP
+                  </div>
                 </div>
-                <div
-                  style={{
-                    fontFamily: "'Space Grotesk', sans-serif",
-                    fontSize: 20,
-                    fontWeight: 700,
-                    color: TOKENS.blueDeep,
-                    marginTop: 2,
-                  }}
-                >
-                  {moneda(totalMontoGlobal)} COP
+
+                <div style={{ borderLeft: `1px solid ${TOKENS.line}`, paddingLeft: 16 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: TOKENS.muted, textTransform: "uppercase" }}>
+                    Horas trabajadas
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "'Space Grotesk', sans-serif",
+                      fontSize: 16,
+                      fontWeight: 700,
+                      color: TOKENS.ink,
+                      marginTop: 2,
+                    }}
+                  >
+                    {totalHorasGlobal.toFixed(1)} h
+                  </div>
+                </div>
+
+                <div style={{ borderLeft: `1px solid ${TOKENS.line}`, paddingLeft: 16 }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: TOKENS.muted, textTransform: "uppercase" }}>
+                    Entregas despachadas
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: "'Space Grotesk', sans-serif",
+                      fontSize: 16,
+                      fontWeight: 700,
+                      color: "#166534",
+                      marginTop: 2,
+                    }}
+                  >
+                    {totalEntregasGlobal} pedidos
+                  </div>
                 </div>
               </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: TOKENS.muted, textTransform: "uppercase" }}>
-                  Horas trabajadas
-                </div>
-                <div
+
+              <div>
+                <button
+                  type="button"
+                  id="btn-exportar-todos-csv"
+                  onClick={() => exportarPagosCSV()}
                   style={{
-                    fontFamily: "'Space Grotesk', sans-serif",
-                    fontSize: 16,
+                    background: "#F0FDF4",
+                    border: "1px solid #BBF7D0",
+                    color: "#15803D",
+                    padding: "8px 14px",
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12,
                     fontWeight: 700,
-                    color: TOKENS.ink,
-                    marginTop: 2,
+                    transition: "all 0.15s ease",
                   }}
+                  title="Descargar archivo CSV estructurado para Excel con resumen, turnos y pedidos"
                 >
-                  {totalHorasGlobal.toFixed(1)} h
-                </div>
+                  <FileSpreadsheet size={15} color="#15803D" />
+                  <span>Exportar Todo a Excel (CSV)</span>
+                </button>
               </div>
             </div>
 
@@ -2077,8 +2257,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                         </div>
                       </div>
 
-                      {/* Acciones de la tarjeta: Reporte PDF y Copiar liquidación */}
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      {/* Acciones de la tarjeta: Reporte PDF, WhatsApp, CSV y Copiar liquidación */}
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
                         <button
                           type="button"
                           id={`btn-reporte-pdf-${p.usuario}`}
@@ -2103,7 +2283,55 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                           title="Generar e imprimir reporte oficial en PDF"
                         >
                           <FileText size={13} />
-                          <span>Reporte PDF</span>
+                          <span>PDF</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          id={`btn-whatsapp-${p.usuario}`}
+                          onClick={() => compartirWhatsApp(p)}
+                          style={{
+                            background: "#ECFDF5",
+                            border: "1px solid #A7F3D0",
+                            color: "#047857",
+                            padding: "5px 8px",
+                            borderRadius: 6,
+                            cursor: "pointer",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            transition: "all 0.15s ease",
+                          }}
+                          title="Enviar liquidación detallada por WhatsApp"
+                        >
+                          <MessageCircle size={13} />
+                          <span>WhatsApp</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          id={`btn-csv-${p.usuario}`}
+                          onClick={() => exportarPagosCSV(p.usuario)}
+                          style={{
+                            background: "#F8FAFC",
+                            border: "1px solid #E2E8F0",
+                            color: "#334155",
+                            padding: "5px 8px",
+                            borderRadius: 6,
+                            cursor: "pointer",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 4,
+                            fontSize: 11,
+                            fontWeight: 600,
+                            transition: "all 0.15s ease",
+                          }}
+                          title="Exportar archivo CSV de este mensajero para Excel"
+                        >
+                          <FileSpreadsheet size={13} />
+                          <span>CSV</span>
                         </button>
 
                         <button
@@ -2124,7 +2352,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                             fontWeight: 600,
                             transition: "all 0.15s ease",
                           }}
-                          title="Copiar resumen para WhatsApp"
+                          title="Copiar resumen para portapapeles"
                         >
                           {copiadoUsuario === p.usuario ? (
                             <>
@@ -2145,15 +2373,16 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                     <div
                       style={{
                         display: "grid",
-                        gridTemplateColumns: "1fr 1fr 1fr",
+                        gridTemplateColumns: "repeat(4, 1fr)",
                         gap: 8,
                         background: "#F8FAFC",
                         padding: "10px 12px",
                         borderRadius: 8,
                       }}
                     >
-                      <Metric label="Horas trabajadas" valor={`${p.totalHoras.toFixed(1)} h`} />
-                      <Metric label="Total a liquidar" valor={moneda(p.totalMonto)} />
+                      <Metric label="Horas" valor={`${p.totalHoras.toFixed(1)} h`} />
+                      <Metric label="Entregas" valor={p.totalEntregas || 0} />
+                      <Metric label="Liquidación" valor={moneda(p.totalMonto)} />
                       <Metric label="Clientes" valor={p.clientes.length} />
                     </div>
 
@@ -2248,28 +2477,32 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                               Este mensajero aún no tiene horas ni turnos registrados con ningún cliente.
                             </div>
                           ) : (
-                            p.clientes.map((c) => (
+                            p.clientes.map((c) => {
+                              const clientKey = `${p.usuario}-${c.cliente}`;
+                              const detalleAbierto = !!detallesClienteAbierto[clientKey];
+
+                              return (
                               <div
                                 key={c.cliente}
                                 id={`subcarpeta-cliente-${p.usuario}-${c.cliente.replace(/\s+/g, "-").toLowerCase()}`}
                                 style={{
-                                  padding: "10px 12px",
+                                  padding: "12px",
                                   borderRadius: 8,
                                   background: "#F8FAFC",
                                   border: `1px solid ${TOKENS.line}`,
                                   display: "flex",
                                   flexDirection: "column",
-                                  gap: 6,
+                                  gap: 8,
                                 }}
                               >
                                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                    <Building2 size={14} color={TOKENS.blue} />
+                                    <Building2 size={15} color={TOKENS.blue} />
                                     <span
                                       style={{
                                         fontFamily: "'Inter', sans-serif",
-                                        fontWeight: 600,
-                                        fontSize: 13,
+                                        fontWeight: 700,
+                                        fontSize: 13.5,
                                         color: TOKENS.ink,
                                       }}
                                     >
@@ -2280,7 +2513,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                                     style={{
                                       fontFamily: "'Space Grotesk', sans-serif",
                                       fontWeight: 700,
-                                      fontSize: 13,
+                                      fontSize: 14,
                                       color: TOKENS.blueDeep,
                                     }}
                                   >
@@ -2301,21 +2534,286 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                                   <span>
                                     {c.horas.toFixed(1)} horas · Tarifa: {moneda(c.tarifa)}/h
                                   </span>
-                                  <span
+                                  <div style={{ display: "flex", gap: 5 }}>
+                                    <span
+                                      style={{
+                                        background: "#E2E8F0",
+                                        padding: "2px 7px",
+                                        borderRadius: 4,
+                                        fontSize: 10.5,
+                                        fontWeight: 600,
+                                        color: "#334155",
+                                      }}
+                                    >
+                                      {c.turnosCount} {c.turnosCount === 1 ? "turno" : "turnos"}
+                                    </span>
+                                    {(c.entregas || []).length > 0 && (
+                                      <span
+                                        style={{
+                                          background: "#DCFCE7",
+                                          padding: "2px 7px",
+                                          borderRadius: 4,
+                                          fontSize: 10.5,
+                                          fontWeight: 600,
+                                          color: "#166534",
+                                        }}
+                                      >
+                                        {(c.entregas || []).length} pedidos
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Botón para desplegar lista detallada de turnos y pedidos */}
+                                <button
+                                  type="button"
+                                  id={`btn-detalle-turnos-${p.usuario}-${c.cliente.replace(/\s+/g, "-").toLowerCase()}`}
+                                  onClick={() => toggleDetallesCliente(clientKey)}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    padding: "6px 10px",
+                                    background: detalleAbierto ? "#EFF6FF" : "#FFFFFF",
+                                    border: `1px solid ${detalleAbierto ? "#BFDBFE" : TOKENS.line}`,
+                                    borderRadius: 6,
+                                    cursor: "pointer",
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    color: detalleAbierto ? TOKENS.blueDeep : TOKENS.muted,
+                                    transition: "all 0.15s ease",
+                                  }}
+                                >
+                                  <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                                    <Clock size={12} color={detalleAbierto ? TOKENS.blue : TOKENS.muted} />
+                                    {detalleAbierto
+                                      ? "Ocultar detalle de turnos y pedidos"
+                                      : `Ver detalle (${c.turnos.length} turnos, ${(c.entregas || []).length} pedidos)`}
+                                  </span>
+                                  {detalleAbierto ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                </button>
+
+                                {/* Despliegue de turnos y pedidos */}
+                                {detalleAbierto && (
+                                  <div
                                     style={{
-                                      background: "#E2E8F0",
-                                      padding: "2px 6px",
-                                      borderRadius: 4,
-                                      fontSize: 10.5,
-                                      fontWeight: 600,
-                                      color: "#334155",
+                                      marginTop: 4,
+                                      display: "flex",
+                                      flexDirection: "column",
+                                      gap: 10,
+                                      paddingTop: 8,
+                                      borderTop: `1px solid #E2E8F0`,
                                     }}
                                   >
-                                    {c.turnosCount} {c.turnosCount === 1 ? "turno" : "turnos"}
-                                  </span>
-                                </div>
+                                    {/* 1. Turnos individuales */}
+                                    <div>
+                                      <div
+                                        style={{
+                                          fontSize: 11,
+                                          fontWeight: 700,
+                                          color: TOKENS.blueDeep,
+                                          textTransform: "uppercase",
+                                          letterSpacing: 0.5,
+                                          marginBottom: 6,
+                                          display: "flex",
+                                          alignItems: "center",
+                                          gap: 5,
+                                        }}
+                                      >
+                                        <Clock size={12} />
+                                        Turnos registrados ({c.turnos.length})
+                                      </div>
+
+                                      {c.turnos.length === 0 ? (
+                                        <div style={{ fontSize: 11, color: TOKENS.muted, fontStyle: "italic" }}>
+                                          No hay registros de turnos en este período.
+                                        </div>
+                                      ) : (
+                                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                          {c.turnos.map((t, idx) => {
+                                            const dInicio = new Date(t.inicio);
+                                            const dFin = new Date(t.fin);
+                                            const fechaStr = dInicio.toLocaleDateString("es-CO", {
+                                              day: "2-digit",
+                                              month: "short",
+                                              year: "numeric",
+                                            });
+                                            const horaIniStr = dInicio.toLocaleTimeString("es-CO", {
+                                              hour: "2-digit",
+                                              minute: "2-digit",
+                                            });
+                                            const horaFinStr = dFin.toLocaleTimeString("es-CO", {
+                                              hour: "2-digit",
+                                              minute: "2-digit",
+                                            });
+                                            const durMin = t.duracionMin || Math.round((t.fin - t.inicio) / 60000);
+                                            const subtotalTurno = Math.round((durMin / 60) * c.tarifa);
+
+                                            return (
+                                              <div
+                                                key={idx}
+                                                style={{
+                                                  background: "#FFFFFF",
+                                                  border: "1px solid #E2E8F0",
+                                                  borderRadius: 6,
+                                                  padding: "6px 8px",
+                                                  display: "flex",
+                                                  justifyContent: "space-between",
+                                                  alignItems: "center",
+                                                  fontSize: 11,
+                                                }}
+                                              >
+                                                <div>
+                                                  <div style={{ fontWeight: 600, color: TOKENS.ink }}>
+                                                    {fechaStr} · {horaIniStr} - {horaFinStr}
+                                                  </div>
+                                                  <div style={{ color: TOKENS.muted, fontSize: 10.5, marginTop: 1 }}>
+                                                    Duración: <b>{Math.floor(durMin / 60)}h {durMin % 60}m</b> ({durMin} min)
+                                                  </div>
+                                                </div>
+
+                                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                                  <span style={{ fontWeight: 700, color: TOKENS.blueDeep }}>
+                                                    {moneda(subtotalTurno)}
+                                                  </span>
+                                                  {t.fotoPunto && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setFotoPuntoModal({
+                                                          usuario: p.usuario,
+                                                          cliente: c.cliente,
+                                                          foto: t.fotoPunto || "",
+                                                        })
+                                                      }
+                                                      style={{
+                                                        padding: "2px 6px",
+                                                        background: "#F1F5F9",
+                                                        border: "1px solid #CBD5E1",
+                                                        borderRadius: 4,
+                                                        fontSize: 10,
+                                                        cursor: "pointer",
+                                                        display: "flex",
+                                                        alignItems: "center",
+                                                        gap: 3,
+                                                        color: "#334155",
+                                                      }}
+                                                      title="Ver fotografía de punto de inicio de turno"
+                                                    >
+                                                      Foto
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* 2. Pedidos y entregas */}
+                                    <div>
+                                      <div
+                                        style={{
+                                          fontSize: 11,
+                                          fontWeight: 700,
+                                          color: "#166534",
+                                          textTransform: "uppercase",
+                                          letterSpacing: 0.5,
+                                          marginBottom: 6,
+                                          display: "flex",
+                                          alignItems: "center",
+                                          gap: 5,
+                                        }}
+                                      >
+                                        <Package size={12} />
+                                        Pedidos y entregas ({(c.entregas || []).length})
+                                      </div>
+
+                                      {(c.entregas || []).length === 0 ? (
+                                        <div style={{ fontSize: 11, color: TOKENS.muted, fontStyle: "italic" }}>
+                                          No hay pedidos registrados con este cliente en el período.
+                                        </div>
+                                      ) : (
+                                        <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                                          {(c.entregas || []).map((ent, eIdx) => {
+                                            const fObj = ent.fecha ? new Date(ent.fecha) : null;
+                                            const fStr = fObj
+                                              ? `${fObj.toLocaleDateString("es-CO", { day: "2-digit", month: "short" })} ${fObj.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}`
+                                              : "-";
+
+                                            return (
+                                              <div
+                                                key={eIdx}
+                                                style={{
+                                                  background: "#FFFFFF",
+                                                  border: "1px solid #E2E8F0",
+                                                  borderRadius: 6,
+                                                  padding: "6px 8px",
+                                                  display: "flex",
+                                                  justifyContent: "space-between",
+                                                  alignItems: "center",
+                                                  fontSize: 11,
+                                                }}
+                                              >
+                                                <div style={{ maxWidth: "70%" }}>
+                                                  <div style={{ fontWeight: 600, color: TOKENS.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                                    {ent.destino || "Destino sin especificar"}
+                                                  </div>
+                                                  <div style={{ color: TOKENS.muted, fontSize: 10.5, marginTop: 1 }}>
+                                                    {fStr} · {ent.duracionMin || 0} min
+                                                  </div>
+                                                </div>
+
+                                                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                                  <span
+                                                    style={{
+                                                      padding: "2px 6px",
+                                                      borderRadius: 4,
+                                                      fontSize: 10,
+                                                      fontWeight: 600,
+                                                      background: "#F1F5F9",
+                                                      color: "#475569",
+                                                    }}
+                                                  >
+                                                    {ent.metodoPago || "N/A"}
+                                                  </span>
+                                                  {ent.foto && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setFotoPuntoModal({
+                                                          usuario: p.usuario,
+                                                          cliente: c.cliente,
+                                                          foto: ent.foto || "",
+                                                        })
+                                                      }
+                                                      style={{
+                                                        padding: "2px 6px",
+                                                        background: "#F1F5F9",
+                                                        border: "1px solid #CBD5E1",
+                                                        borderRadius: 4,
+                                                        fontSize: 10,
+                                                        cursor: "pointer",
+                                                        color: "#334155",
+                                                      }}
+                                                      title="Ver foto de entrega"
+                                                    >
+                                                      Foto
+                                                    </button>
+                                                  )}
+                                                </div>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            ))
+                            );
+                          })
                           )}
 
                           {/* Pie de la subcarpeta */}
@@ -3287,6 +3785,10 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
           onCerrar={() => setModalFotosAbierto(false)}
           onLimpiezaEjecutada={() => setTick((t) => t + 1)}
         />
+
+        <div style={{ marginTop: 24, width: "100%" }}>
+          <CopyrightFooter />
+        </div>
       </div>
     </div>
   );

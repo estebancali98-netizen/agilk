@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "mensajero";
+export type UserRole = "admin" | "mensajero" | "cliente";
 
 export interface UserAccount {
   hash: string;
@@ -95,6 +95,29 @@ export interface Pedido {
   entregaTs: number | null;
 }
 
+export interface PedidoCliente {
+  id: string;
+  cliente: string;
+  destino: string;
+  destinatarioNombre?: string;
+  destinatarioTelefono?: string;
+  numeroFactura?: string;
+  metodoPago: string;
+  valorCobrar?: number | string;
+  vueltasDe?: string;
+  tipoPaquete?: string;
+  prioridad?: "normal" | "urgente";
+  nota?: string;
+  estado: "pendiente" | "en_ruta" | "entregado" | "cancelado";
+  mensajeroAsignado?: string;
+  creadoTs: number;
+  salidaTs?: number;
+  entregaTs?: number | null;
+  duracionMin?: number;
+  foto?: string | null;
+  fotoDatafono?: string | null;
+}
+
 export interface MetodoPagoItem {
   id: string;
   label: string;
@@ -126,6 +149,7 @@ export interface PagoUsuarioData {
   telefono?: string;
   totalHoras: number;
   totalMonto: number;
+  totalEntregas?: number;
   clientes: PagoUsuarioClienteDetalle[];
 }
 

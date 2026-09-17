@@ -1,8 +1,10 @@
+/* © Juan Esteban Rodríguez Ariza · Cali, Colombia. Todos los derechos reservados. */
 import React, { useState, useEffect } from "react";
 import { UserRole } from "./types";
 import { LoginView } from "./components/LoginView";
 import { MensajeroView } from "./components/MensajeroView";
 import { AdminPanel } from "./components/AdminPanel";
+import { ClienteView } from "./components/ClienteView";
 import { inicializarDatosDemo } from "./services/storage";
 
 export default function App() {
@@ -65,6 +67,10 @@ export default function App() {
 
   if (rol === "admin") {
     return <AdminPanel onLogout={cerrarSesion} />;
+  }
+
+  if (rol === "cliente") {
+    return <ClienteView clienteNombre={nombre} onLogout={cerrarSesion} />;
   }
 
   return <MensajeroView nombre={nombre} onLogout={cerrarSesion} />;

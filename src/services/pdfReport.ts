@@ -498,7 +498,7 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7);
     doc.setTextColor(...C_MUTED);
-    doc.text("AGILK · Sistema Logístico de Mensajería", margin, pageHeight - 7);
+    doc.text("AGILK · Sistema Logístico · © Juan Esteban Rodríguez Ariza · Cali, Colombia", margin, pageHeight - 7);
     doc.text(`Página ${p} de ${totalPages}`, pageWidth / 2, pageHeight - 7, { align: "center" });
     doc.text(`Generado: ${fechaEmision}`, pageWidth - margin, pageHeight - 7, { align: "right" });
   }

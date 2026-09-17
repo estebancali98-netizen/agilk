@@ -1,5 +1,213 @@
-import React from "react";
-import { ArrowUpRight, Banknote, CreditCard, Smartphone } from "lucide-react";
+import React, { useState } from "react";
+import { ArrowUpRight, Banknote, CreditCard, Smartphone, ShieldCheck, Scale, X, Lock } from "lucide-react";
+
+export const AUTOR_INFO = {
+  nombre: "Juan Esteban Rodríguez Ariza",
+  ciudad: "Cali",
+  pais: "Colombia",
+  year: "2026",
+  copyright: "© Juan Esteban Rodríguez Ariza · Cali, Colombia. Todos los derechos reservados.",
+  declaracion:
+    "Obra intelectual y plataforma de software desarrollada y protegida bajo la legislación de derechos de autor (Ley 23 de 1982 de la República de Colombia y Decisión 351 de la Comisión del Acuerdo de Cartagena - Régimen Común sobre Derecho de Autor y Derechos Conexos). Queda terminantemente prohibida la reproducción total o parcial, plagio, duplicación, ingeniería inversa, alteración, distribución o explotación no autorizada sin el consentimiento expreso y por escrito del autor titular.",
+};
+
+export function CopyrightFooter({
+  dark = false,
+  compact = false,
+}: {
+  dark?: boolean;
+  compact?: boolean;
+}) {
+  const [mostrarModalLegal, setMostrarModalLegal] = useState(false);
+
+  return (
+    <>
+      <footer
+        id="agilk-copyright-footer"
+        style={{
+          width: "100%",
+          padding: compact ? "10px 8px" : "14px 10px 10px 10px",
+          marginTop: "auto",
+          textAlign: "center",
+          borderTop: dark ? "1px solid rgba(255,255,255,0.08)" : `1px solid ${TOKENS.line}`,
+          color: dark ? "#94A3B8" : TOKENS.muted,
+          fontSize: 11,
+          fontFamily: "'Inter', sans-serif",
+          lineHeight: 1.45,
+          userSelect: "none",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 5,
+            fontWeight: 700,
+            color: dark ? "#F8FAFC" : TOKENS.blueDeep,
+            fontSize: compact ? 10.5 : 11.5,
+          }}
+        >
+          <ShieldCheck size={13} color={dark ? "#38BDF8" : TOKENS.blue} />
+          <span>© Juan Esteban Rodríguez Ariza · Cali, Colombia</span>
+        </div>
+
+        {!compact && (
+          <div style={{ fontSize: 10, marginTop: 3, opacity: 0.85, color: dark ? "#94A3B8" : "#4B5563" }}>
+            Todos los derechos reservados · Software registrado contra robo o plagio
+          </div>
+        )}
+
+        <div style={{ marginTop: 4 }}>
+          <button
+            type="button"
+            onClick={() => setMostrarModalLegal(true)}
+            id="btn-ver-derechos-autor"
+            style={{
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
+              fontSize: 9.5,
+              fontWeight: 600,
+              color: dark ? "#38BDF8" : TOKENS.blue,
+              textDecoration: "underline",
+              padding: "2px 4px",
+            }}
+          >
+            Aviso legal de derechos de autor y titularidad
+          </button>
+        </div>
+      </footer>
+
+      {/* Modal de Advertencia Legal y Derechos de Autor */}
+      {mostrarModalLegal && (
+        <div
+          id="modal-derechos-autor-overlay"
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.75)",
+            backdropFilter: "blur(4px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: 16,
+          }}
+        >
+          <div
+            id="modal-derechos-autor-content"
+            style={{
+              ...cardStyle,
+              maxWidth: 420,
+              width: "100%",
+              backgroundColor: "#fff",
+              borderRadius: 16,
+              padding: 22,
+              boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 14,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ backgroundColor: "#EFF6FF", padding: 8, borderRadius: 10 }}>
+                  <Scale size={20} color={TOKENS.blue} />
+                </div>
+                <div>
+                  <h3
+                    style={{
+                      fontFamily: "'Space Grotesk', sans-serif",
+                      fontWeight: 700,
+                      fontSize: 16,
+                      color: TOKENS.blueDeep,
+                      margin: 0,
+                    }}
+                  >
+                    Derechos de Autor
+                  </h3>
+                  <span style={{ fontSize: 11, color: TOKENS.muted, fontWeight: 500 }}>
+                    Propiedad Intelectual y Titularidad
+                  </span>
+                </div>
+              </div>
+              <button
+                id="btn-cerrar-aviso-derechos"
+                onClick={() => setMostrarModalLegal(false)}
+                style={{ background: "transparent", border: "none", cursor: "pointer", color: TOKENS.muted, padding: 4 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div
+              style={{
+                backgroundColor: "#F8FAFC",
+                border: `1px solid ${TOKENS.line}`,
+                borderRadius: 10,
+                padding: "12px 14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, color: TOKENS.ink, display: "flex", alignItems: "center", gap: 6 }}>
+                <Lock size={13} color={TOKENS.blue} />
+                <span>Titular y Desarrollador:</span>
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 800, color: TOKENS.blueDeep }}>
+                {AUTOR_INFO.nombre}
+              </div>
+              <div style={{ fontSize: 11.5, color: TOKENS.muted }}>
+                📍 {AUTOR_INFO.ciudad}, {AUTOR_INFO.pais}
+              </div>
+            </div>
+
+            <div
+              style={{
+                fontSize: 11.5,
+                lineHeight: 1.55,
+                color: "#374151",
+                textAlign: "justify",
+                backgroundColor: "#FEF2F2",
+                border: "1px solid #FEE2E2",
+                borderRadius: 8,
+                padding: 10,
+              }}
+            >
+              <div style={{ fontWeight: 700, color: TOKENS.red, marginBottom: 4, display: "flex", alignItems: "center", gap: 4 }}>
+                <ShieldCheck size={14} color={TOKENS.red} />
+                <span>Protección Legal Contra Plagio y Duplicación</span>
+              </div>
+              {AUTOR_INFO.declaracion}
+            </div>
+
+            <div style={{ fontSize: 10.5, color: TOKENS.muted, textAlign: "center" }}>
+              Código de Software AGILK / Ágil-K Logística · Registro y autoría de Juan Esteban Rodríguez Ariza.
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMostrarModalLegal(false)}
+              style={{
+                ...primaryBtn,
+                padding: "10px",
+                fontSize: 12.5,
+                fontWeight: 600,
+              }}
+            >
+              Entendido y Aceptado
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 export const TOKENS = {
   blue: "#123E8F",
