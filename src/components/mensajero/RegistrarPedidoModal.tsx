@@ -252,76 +252,19 @@ export function RegistrarPedidoModal({
           </div>
         </div>
 
-        {/* Voucher Datáfono Requerido */}
+        {/* Info Datáfono al Salir */}
         {metodoPago === "datafono" && (
           <div
-            id="datafono-evidence-box"
-            className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col gap-2"
+            id="datafono-info-notice"
+            className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-start gap-2.5 text-emerald-300 text-xs"
           >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-                <CreditCard size={14} className="text-emerald-400" />
-                <span>Voucher de Datáfono</span>
-              </div>
-              <span className="text-[10px] font-black uppercase text-rose-400 bg-rose-500/20 px-1.5 py-0.5 rounded">
-                Obligatorio *
+            <CreditCard size={18} className="shrink-0 text-emerald-400 mt-0.5" />
+            <div className="flex flex-col gap-0.5">
+              <span className="font-bold text-slate-100">Cobro con Datáfono</span>
+              <span className="text-[11.5px] text-emerald-200/90 leading-relaxed">
+                La fotografía del <strong>voucher o comprobante de pago</strong> te será solicitada únicamente al <strong>finalizar o entregar</strong> el pedido.
               </span>
             </div>
-
-            <p className="text-[11px] text-emerald-200">
-              Al cobrar con datáfono debes registrar el voucher o comprobante firmado:
-            </p>
-
-            <input
-              id="datafono-voucher-file-input"
-              ref={fotoDatafonoInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={onManejarFotoDatafono}
-              className="hidden"
-            />
-
-            {fotoDatafono ? (
-              <div className="flex items-center gap-3 bg-slate-900/90 p-2 rounded-lg border border-emerald-500/30">
-                <img
-                  src={fotoDatafono}
-                  alt="Voucher"
-                  className="w-12 h-12 rounded-lg object-cover border border-emerald-500/40"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs font-bold text-emerald-400 flex items-center gap-1">
-                    <Check size={13} /> Voucher adjunto
-                  </div>
-                  <div className="flex gap-2 mt-1">
-                    <button
-                      type="button"
-                      onClick={() => fotoDatafonoInputRef.current?.click()}
-                      className="text-[11px] text-blue-400 font-semibold"
-                    >
-                      Repetir
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFotoDatafono(null)}
-                      className="text-[11px] text-rose-400 font-semibold"
-                    >
-                      Eliminar
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                id="take-datafono-voucher-btn"
-                onClick={() => fotoDatafonoInputRef.current?.click()}
-                className="py-3 rounded-xl bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-emerald-300 font-bold text-xs flex items-center justify-center gap-1.5"
-              >
-                <Camera size={15} />
-                <span>Tomar foto del voucher de datáfono *</span>
-              </button>
-            )}
           </div>
         )}
 
@@ -345,19 +288,11 @@ export function RegistrarPedidoModal({
           id="submit-order-saliendo-btn"
           type="button"
           onClick={onCrearPedido}
-          disabled={
-            !destino.trim() ||
-            !metodoPago ||
-            (metodoPago === "datafono" && !fotoDatafono)
-          }
+          disabled={!destino.trim() || !metodoPago}
           className="w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-sm shadow-lg shadow-blue-600/30 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] transition-all flex items-center justify-center gap-2 mt-2"
         >
           <Send size={15} />
-          <span>
-            {metodoPago === "datafono" && !fotoDatafono
-              ? "Adjunta el voucher de datáfono"
-              : `Marcar Saliendo (${estimacionRuta.distanciaKm} km)`}
-          </span>
+          <span>Marcar Saliendo ({estimacionRuta.distanciaKm} km)</span>
         </button>
       </div>
     </div>

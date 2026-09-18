@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef } from "react";
 import {
   X,
   CheckCircle2,
@@ -6,8 +6,12 @@ import {
   RotateCcw,
   Building,
   Check,
+  CreditCard,
+  Camera,
+  AlertTriangle,
+  UploadCloud,
 } from "lucide-react";
-import { TipoNovedad } from "../../types";
+import { TipoNovedad, Pedido } from "../../types";
 
 // 1. Visor de Foto Ampliada
 interface FotoModalProps {
@@ -320,3 +324,179 @@ export function FinTurnoExitosoModal({
     </div>
   );
 }
+
+// 5. Modal de Captura Obligatoria de Voucher de Datáfono al Entregar
+interface VoucherDatafonoModalProps {
+  pedido: Pedido | null;
+  abierto: boolean;
+  fotoVoucher: string | null;
+  guardando: boolean;
+  error: string;
+  onTomarFoto: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onEliminarFoto: () => void;
+  onConfirmar: () => void;
+  onCerrar: () => void;
+}
+
+export function VoucherDatafonoModal({
+  pedido,
+  abierto,
+  fotoVoucher,
+  guardando,
+  error,
+  onTomarFoto,
+  onEliminarFoto,
+  onConfirmar,
+  onCerrar,
+}: VoucherDatafonoModalProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  if (!abierto || !pedido) return null;
+
+  return (
+    <div
+      id="modal-voucher-datafono-overlay"
+      className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+      onClick={onCerrar}
+    >
+      <div
+        id="modal-voucher-datafono-card"
+        className="w-full max-w-md bg-slate-900 border border-emerald-500/50 rounded-t-3xl sm:rounded-3xl p-5 flex flex-col gap-3 shadow-2xl relative overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-500" />
+
+        <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+          <div className="flex items-center gap-2">
+            <div className="p-2.5 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+              <CreditCard size={20} />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm sm:text-base text-slate-100">
+                Comprobante de Datáfono Requerido
+              </h3>
+              <p className="text-[11px] text-emerald-300 font-medium">
+                Paso final para marcar entrega finalizada
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            id="close-voucher-modal-btn"
+            onClick={onCerrar}
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-200"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Info del Pedido */}
+        <div className="bg-slate-950/80 p-3 rounded-2xl border border-slate-800 flex flex-col gap-1">
+          <span className="text-[10px] font-bold text-slate-400 uppercase">
+            Destino del pedido:
+          </span>
+          <span className="text-xs sm:text-sm font-bold text-slate-200 leading-snug">
+            {pedido.destino}
+          </span>
+          {pedido.cliente && (
+            <span className="text-[11px] text-blue-400 font-medium">
+              Sede: {pedido.cliente}
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-slate-300 leading-relaxed">
+          Para finalizar esta entrega cobrada con <strong>datáfono</strong>, por favor toma o adjunta la fotografía del <strong>voucher o recibo físico impreso</strong>.
+        </p>
+
+        {/* Input Oculto de Foto */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={onTomarFoto}
+          className="hidden"
+          id="voucher-datafono-input-file"
+        />
+
+        {/* Foto Preview / Botón de captura */}
+        {fotoVoucher ? (
+          <div className="flex items-center gap-3 bg-slate-950 p-3 rounded-2xl border border-emerald-500/40">
+            <img
+              src={fotoVoucher}
+              alt="Voucher de Datáfono"
+              className="w-16 h-16 rounded-xl object-cover border border-emerald-500/50"
+            />
+            <div className="flex-1 min-w-0">
+              <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
+                <Check size={14} /> Voucher capturado
+              </span>
+              <div className="flex gap-2 mt-1.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="text-xs text-blue-400 hover:text-blue-300 font-semibold"
+                >
+                  Repetir foto
+                </button>
+                <button
+                  type="button"
+                  onClick={onEliminarFoto}
+                  className="text-xs text-rose-400 hover:text-rose-300 font-semibold"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            id="btn-abrir-camara-voucher"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full py-4 rounded-2xl bg-emerald-600/20 border-2 border-dashed border-emerald-500/50 hover:bg-emerald-600/30 text-emerald-300 font-bold text-xs sm:text-sm flex flex-col items-center justify-center gap-1.5 active:scale-[0.99] transition-all"
+          >
+            <Camera size={22} className="text-emerald-400" />
+            <span>Tomar foto del Voucher de Datáfono</span>
+            <span className="text-[10.5px] font-normal text-emerald-300/80">
+              (Abre la cámara en vivo del dispositivo)
+            </span>
+          </button>
+        )}
+
+        {error && (
+          <div className="bg-rose-500/10 border border-rose-500/30 p-2.5 rounded-xl text-rose-300 text-xs flex items-center gap-1.5">
+            <AlertTriangle size={14} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Acciones */}
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onCerrar}
+            disabled={guardando}
+            className="py-3 px-3 rounded-xl border border-slate-700 text-slate-300 font-bold text-xs hover:bg-slate-800 disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+
+          <button
+            type="button"
+            id="btn-confirmar-entrega-voucher"
+            onClick={onConfirmar}
+            disabled={!fotoVoucher || guardando}
+            className="py-3 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-600/30 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <CheckCircle2 size={16} />
+            <span>{guardando ? "Guardando..." : "Confirmar Entrega"}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+

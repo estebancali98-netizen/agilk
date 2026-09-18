@@ -577,7 +577,7 @@ export async function aceptarPedidoComercio(
     }
 
     const pedido = lista[index];
-    if (pedido.estado !== "pendiente") {
+    if (pedido.estado !== "pendiente" && pedido.estado !== "solicitado") {
       return {
         success: false,
         error: pedido.mensajeroAsignado

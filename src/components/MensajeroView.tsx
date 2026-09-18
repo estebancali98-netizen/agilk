@@ -50,6 +50,7 @@ import {
   NovedadModalDialog,
   ConfirmarSalidaModal,
   FinTurnoExitosoModal,
+  VoucherDatafonoModal,
 } from "./mensajero/MensajeroModals";
 
 interface MensajeroViewProps {
@@ -102,6 +103,13 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
   const [cantidadPedidos, setCantidadPedidos] = useState<number>(1);
   const [pedidosSolicitadosComercio, setPedidosSolicitadosComercio] = useState<PedidoCliente[]>([]);
   const [procesandoPedidoId, setProcesandoPedidoId] = useState<string | null>(null);
+
+  // Voucher de datáfono al finalizar entrega
+  const [pedidoParaVoucher, setPedidoParaVoucher] = useState<Pedido | null>(null);
+  const [fotoVoucherTemp, setFotoVoucherTemp] = useState<string | null>(null);
+  const [guardandoVoucher, setGuardandoVoucher] = useState(false);
+  const [errorVoucher, setErrorVoucher] = useState("");
+  const fotoVoucherInputRef = useRef<HTMLInputElement | null>(null);
 
   // Modal para ver fotos ampliadas
   const [fotoModal, setFotoModal] = useState<{
@@ -166,9 +174,12 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
 
   const pedidosPendientesAceptacion = useMemo(() => {
     return pedidosSolicitadosComercio.filter((p) => {
-      if (p.estado === "solicitado") {
+      const esPendiente = p.estado === "pendiente" || p.estado === "solicitado";
+      if (esPendiente) {
         if (!p.rechazadoPor || !p.rechazadoPor.includes(nombre)) {
-          return true;
+          if (!p.mensajeroAsignado || p.mensajeroAsignado === nombre) {
+            return true;
+          }
         }
       }
       return false;
@@ -442,11 +453,18 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       return;
     }
 
-    leerPedidosComercio(cliente).then((lista) => {
-      if (lista && Array.isArray(lista)) {
-        setPedidosSolicitadosComercio(lista);
+    const cargarPedidos = async () => {
+      try {
+        const lista = await leerPedidosComercio(cliente);
+        if (lista && Array.isArray(lista)) {
+          setPedidosSolicitadosComercio(lista);
+        }
+      } catch (err) {
+        console.warn("Aviso cargando pedidos de comercio:", err);
       }
-    });
+    };
+
+    cargarPedidos();
 
     const unsubComercio = suscribirListaAppData<PedidoCliente>(
       `agilk-pedidos-comercio:${cliente}`,
@@ -457,8 +475,11 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       }
     );
 
+    const interval = setInterval(cargarPedidos, 5000);
+
     return () => {
       unsubComercio();
+      clearInterval(interval);
     };
   }, [cliente, turnoActivo]);
 
@@ -644,10 +665,6 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     if (!destino.trim() || !metodoPago) return;
     if (cantidadPedidos < 1) return;
 
-    if (metodoPago === "datafono" && !fotoDatafono) {
-      return;
-    }
-
     const ts = Date.now();
     const nuevosRegistros: Pedido[] = [];
 
@@ -659,7 +676,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
         cliente: cliente || "Directo",
         metodoPago,
         foto,
-        fotoDatafono: metodoPago === "datafono" ? fotoDatafono : null,
+        fotoDatafono: null,
         observacion: null,
         observacionTs: null,
         distanciaKm: estimacionRuta.distanciaKm,
@@ -728,14 +745,50 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
     }
   }
 
+  async function manejarFotoVoucher(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const comprimida = await comprimirImagen(file, 480, 0.5);
+      if (comprimida) {
+        setFotoVoucherTemp(comprimida);
+        setErrorVoucher("");
+      } else {
+        setErrorVoucher("No se pudo procesar la foto.");
+      }
+    } catch {
+      setErrorVoucher("Error en memoria al comprimir la imagen.");
+    }
+  }
+
   async function marcarEntregado(id: number) {
-    const finTs = Date.now();
     const pedido = pedidos.find((p) => p.id === id);
     if (!pedido) return;
+
+    // Si es datáfono y no tiene aún la foto del comprobante/voucher, solicitarla ahora mismo
+    if (pedido.metodoPago === "datafono" && !pedido.fotoDatafono) {
+      setPedidoParaVoucher(pedido);
+      setFotoVoucherTemp(null);
+      setErrorVoucher("");
+      return;
+    }
+
+    await procesarFinalizacionEntrega(pedido, pedido.fotoDatafono || null);
+  }
+
+  async function procesarFinalizacionEntrega(pedido: Pedido, voucherFinal: string | null) {
+    const finTs = Date.now();
     const duracionMin = Math.max(1, Math.round((finTs - pedido.salidaTs) / 60000));
 
     const nuevosPedidos = pedidos.map((p) =>
-      p.id === id ? { ...p, estado: "entregado" as const, entregaTs: finTs } : p
+      p.id === pedido.id
+        ? {
+            ...p,
+            estado: "entregado" as const,
+            entregaTs: finTs,
+            fotoDatafono: voucherFinal,
+          }
+        : p
     );
 
     setPedidos(nuevosPedidos);
@@ -749,7 +802,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
       distanciaKm: pedido.distanciaKm,
       tiempoEstimadoMin: pedido.tiempoEstimadoMin,
       foto: pedido.foto,
-      fotoDatafono: pedido.fotoDatafono,
+      fotoDatafono: voucherFinal,
       nota: pedido.nota,
       novedades: pedido.novedades,
       fecha: new Date(finTs).toISOString(),
@@ -764,7 +817,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
             entregaTs: finTs,
             duracionMin,
             foto: pedido.foto,
-            fotoDatafono: pedido.fotoDatafono,
+            fotoDatafono: voucherFinal,
           });
         } else {
           const pedidosComercio = await leerPedidosComercio(clienteNombre);
@@ -780,7 +833,7 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
               entregaTs: finTs,
               duracionMin,
               foto: pedido.foto,
-              fotoDatafono: pedido.fotoDatafono,
+              fotoDatafono: voucherFinal,
             });
           }
         }
@@ -791,6 +844,26 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
 
     mostrarToast(`¡Entrega completada con éxito! (${duracionMin} min)`);
     setReloadTick((t) => t + 1);
+  }
+
+  async function confirmarEntregaConVoucher() {
+    if (!pedidoParaVoucher) return;
+    if (!fotoVoucherTemp) {
+      setErrorVoucher("Debes tomar o adjuntar la foto del voucher para finalizar la entrega.");
+      return;
+    }
+    setGuardandoVoucher(true);
+    try {
+      await procesarFinalizacionEntrega(pedidoParaVoucher, fotoVoucherTemp);
+      setPedidoParaVoucher(null);
+      setFotoVoucherTemp(null);
+      setErrorVoucher("");
+    } catch (err) {
+      console.error("Error al finalizar con voucher:", err);
+      setErrorVoucher("Ocurrió un error al guardar el voucher.");
+    } finally {
+      setGuardandoVoucher(false);
+    }
   }
 
   function handleLogoutClick() {
@@ -1128,6 +1201,23 @@ export function MensajeroView({ nombre, onLogout }: MensajeroViewProps) {
           onManejarFotoDatafono={manejarFotoDatafono}
           onCrearPedido={crearPedido}
           onCerrar={() => setFormAbierto(false)}
+        />
+
+        {/* Voucher Datáfono al Finalizar Entrega */}
+        <VoucherDatafonoModal
+          abierto={!!pedidoParaVoucher}
+          pedido={pedidoParaVoucher}
+          fotoVoucher={fotoVoucherTemp}
+          error={errorVoucher}
+          guardando={guardandoVoucher}
+          onTomarFoto={manejarFotoVoucher}
+          onEliminarFoto={() => setFotoVoucherTemp(null)}
+          onConfirmar={confirmarEntregaConVoucher}
+          onCerrar={() => {
+            setPedidoParaVoucher(null);
+            setFotoVoucherTemp(null);
+            setErrorVoucher("");
+          }}
         />
 
         {/* Modals: Photo Viewer, Novedades, Shift Confirmation */}

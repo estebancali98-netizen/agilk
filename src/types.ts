@@ -111,7 +111,7 @@ export interface PedidoCliente {
   tipoPaquete?: string;
   prioridad?: "normal" | "urgente";
   nota?: string;
-  estado: "pendiente" | "en_ruta" | "entregado" | "cancelado" | "rechazado";
+  estado: "pendiente" | "solicitado" | "en_ruta" | "entregado" | "cancelado" | "rechazado";
   mensajeroAsignado?: string;
   rechazadoPor?: string[];
   creadoTs: number;
