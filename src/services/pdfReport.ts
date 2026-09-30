@@ -22,10 +22,12 @@ export interface EntregaDetalleReporte {
 
 export interface ClienteResumenReporte {
   cliente: string;
+  direccion?: string;
   tarifa: number;
   horas: number;
   monto: number;
   turnosCount: number;
+  pedidosEntregados: number;
 }
 
 export interface DatosReporteMensajero {
@@ -196,28 +198,28 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
 
   const kpis = [
     {
-      titulo: "HORAS TRABAJADAS",
-      valor: `${datos.totalHoras.toFixed(1)} h`,
-      detalle: "Total turnos",
-      color: C_BLUE_PRIMARY,
+      titulo: "CANTIDAD A PAGAR",
+      valor: `${moneda(datos.totalMonto)}`,
+      detalle: "Total liquidación COP",
+      color: C_GREEN,
     },
     {
-      titulo: "ENTREGAS HECHAS",
-      valor: `${datos.totalEntregas}`,
-      detalle: "Despachos",
-      color: C_INK,
+      titulo: "PUNTOS TRABAJADOS",
+      valor: `${datos.clientes.length} puntos`,
+      detalle: "Sedes laboradas",
+      color: C_BLUE_DEEP,
     },
     {
-      titulo: "TIEMPO PROMEDIO",
-      valor: `${datos.promedioMinPorEntrega} min`,
-      detalle: "Por despacho",
+      titulo: "PEDIDOS ENTREGADOS",
+      valor: `${datos.totalEntregas} pedidos`,
+      detalle: "Entregas completadas",
       color: C_AMBER,
     },
     {
-      titulo: "TOTAL A LIQUIDAR",
-      valor: `${moneda(datos.totalMonto)}`,
-      detalle: "COP acumulado",
-      color: C_GREEN,
+      titulo: "HORAS LABORADAS",
+      valor: `${datos.totalHoras.toFixed(1)} h`,
+      detalle: `${datos.turnos.length} turnos registrados`,
+      color: C_BLUE_PRIMARY,
     },
   ];
 
@@ -233,7 +235,7 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
     doc.text(kpi.titulo, bx + 4, y + 5);
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
+    doc.setFontSize(10.5);
     doc.setTextColor(...kpi.color);
     doc.text(kpi.valor, bx + 4, y + 11.5);
 
@@ -246,14 +248,14 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
   y += boxHeight + 7;
 
   // -------------------------------------------------------------
-  // 4. TABLA: RESUMEN DE CLIENTES TRABAJADOS & LIQUIDACIÓN
+  // 4. TABLA: RESUMEN DE PUNTOS TRABAJADOS & LIQUIDACIÓN
   // -------------------------------------------------------------
   checkPageBreak(40);
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(...C_BLUE_DEEP);
-  doc.text("1. LIQUIDACIÓN POR CLIENTE TRABAJADO", margin, y);
+  doc.text("1. PUNTOS EN LOS QUE TRABAJÓ, ENTREGAS Y CANTIDAD A PAGAR", margin, y);
   y += 4;
 
   // Encabezados de tabla
@@ -261,13 +263,13 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
   doc.rect(margin, y, contentWidth, 7, "F");
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
+  doc.setFontSize(7.5);
   doc.setTextColor(255, 255, 255);
-  doc.text("Cliente / Empresa", margin + 4, y + 4.8);
-  doc.text("Tarifa/Hora", margin + 65, y + 4.8);
-  doc.text("Turnos", margin + 98, y + 4.8);
-  doc.text("Horas", margin + 125, y + 4.8);
-  doc.text("Subtotal a Liquidar", pageWidth - margin - 4, y + 4.8, { align: "right" });
+  doc.text("Punto / Sede / Cliente", margin + 4, y + 4.8);
+  doc.text("Pedidos Entregados", margin + 60, y + 4.8);
+  doc.text("Tarifa/Hora", margin + 98, y + 4.8);
+  doc.text("Horas", margin + 130, y + 4.8);
+  doc.text("Cantidad a Pagar", pageWidth - margin - 4, y + 4.8, { align: "right" });
   y += 7;
 
   if (datos.clientes.length === 0) {
@@ -277,7 +279,7 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(...C_MUTED);
-    doc.text("Sin registros de clientes o turnos en el período seleccionado", margin + 4, y + 5.5);
+    doc.text("Sin registros de puntos o turnos en el período seleccionado", margin + 4, y + 5.5);
     y += 8;
   } else {
     datos.clientes.forEach((cli, idx) => {
@@ -293,12 +295,12 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
       doc.text(cli.cliente, margin + 4, y + 4.8);
 
       doc.setFont("helvetica", "normal");
-      doc.text(`${moneda(cli.tarifa)}/h`, margin + 65, y + 4.8);
-      doc.text(`${cli.turnosCount}`, margin + 98, y + 4.8);
-      doc.text(`${cli.horas.toFixed(1)} h`, margin + 125, y + 4.8);
+      doc.text(`${cli.pedidosEntregados || 0} pedidos`, margin + 60, y + 4.8);
+      doc.text(`${moneda(cli.tarifa)}/h`, margin + 98, y + 4.8);
+      doc.text(`${cli.horas.toFixed(1)} h`, margin + 130, y + 4.8);
 
       doc.setFont("helvetica", "bold");
-      doc.setTextColor(...C_BLUE_DEEP);
+      doc.setTextColor(...C_GREEN);
       doc.text(`${moneda(cli.monto)} COP`, pageWidth - margin - 4, y + 4.8, { align: "right" });
 
       y += 7;
@@ -308,15 +310,18 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
     checkPageBreak(8);
     doc.setFillColor(...C_BLUE_LIGHT);
     doc.setDrawColor(...C_BLUE_PRIMARY);
-    doc.rect(margin, y, contentWidth, 7.5, "FD");
+    doc.rect(margin, y, contentWidth, 8, "FD");
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
+    doc.setFontSize(8);
     doc.setTextColor(...C_BLUE_DEEP);
-    doc.text("TOTAL GENERAL LIQUIDABLE", margin + 4, y + 5);
-    doc.text(`${datos.totalHoras.toFixed(1)} h`, margin + 125, y + 5);
-    doc.text(`${moneda(datos.totalMonto)} COP`, pageWidth - margin - 4, y + 5, { align: "right" });
-    y += 11;
+    doc.text(`TOTALES (${datos.clientes.length} puntos)`, margin + 4, y + 5.2);
+    doc.text(`${datos.totalEntregas} pedidos`, margin + 60, y + 5.2);
+    doc.text(`${datos.totalHoras.toFixed(1)} h`, margin + 130, y + 5.2);
+    doc.setFontSize(8.5);
+    doc.setTextColor(...C_GREEN);
+    doc.text(`${moneda(datos.totalMonto)} COP`, pageWidth - margin - 4, y + 5.2, { align: "right" });
+    y += 12;
   }
 
   // -------------------------------------------------------------

@@ -5,6 +5,8 @@ import {
   Area,
   BarChart,
   Bar,
+  Line,
+  ComposedChart,
   XAxis,
   YAxis,
   Tooltip,
@@ -29,6 +31,11 @@ import {
   CheckCircle2,
   SlidersHorizontal,
   ChevronDown,
+  Zap,
+  Timer,
+  Trophy,
+  Calendar,
+  CheckCheck,
 } from "lucide-react";
 import { DashboardMetricsData, EntregaDiaChartData } from "../types";
 import { TOKENS, moneda } from "./Common";
@@ -59,12 +66,14 @@ export const AdminDashboardCharts: React.FC<Props> = ({
   onRefresh,
 }) => {
   // -------------------------------------------------------------
-  // ESTADO DE CONTROLES: Gráfica 1 (Volumen de Entregas por Día)
+  // ESTADO DE CONTROLES: Gráfica 1 (Volumen de Pedidos Diarios)
   // -------------------------------------------------------------
   const [entregasDimension, setEntregasDimension] = useState<"total" | "mensajeros" | "clientes">("total");
   const [entregasFiltroItem, setEntregasFiltroItem] = useState<string>("todos");
   const [entregasTotalizar, setEntregasTotalizar] = useState<boolean>(true);
   const [entregasTipoGrafico, setEntregasTipoGrafico] = useState<"area" | "barras">("area");
+  const [entregasRango, setEntregasRango] = useState<"7" | "14" | "30">("7");
+  const [entregasModo, setEntregasModo] = useState<"total" | "metodosPago">("total");
 
   // -------------------------------------------------------------
   // ESTADO DE CONTROLES: Gráfica 2 (Horas Trabajadas)
@@ -82,8 +91,11 @@ export const AdminDashboardCharts: React.FC<Props> = ({
   const [montoTotalizar, setMontoTotalizar] = useState<boolean>(true);
 
   // -------------------------------------------------------------
-  // ESTADO DE CONTROLES: Gráfica 4 (Velocidad & Minutos por Entrega)
+  // ESTADO DE CONTROLES: Gráfica 4 (Desempeño Promedio de Mensajeros)
   // -------------------------------------------------------------
+  const [desempenoMetrica, setDesempenoMetrica] = useState<"productividad" | "velocidad" | "volumen_horas">("productividad");
+  const [desempenoFiltroMensajero, setDesempenoFiltroMensajero] = useState<string>("todos");
+  const [desempenoMostrarPromedio, setDesempenoMostrarPromedio] = useState<boolean>(true);
   const [velocidadDimension, setVelocidadDimension] = useState<"mensajeros" | "clientes">("mensajeros");
   const [velocidadTotalizar, setVelocidadTotalizar] = useState<boolean>(true);
 
@@ -111,7 +123,7 @@ export const AdminDashboardCharts: React.FC<Props> = ({
   }, [metrics]);
 
   // -------------------------------------------------------------
-  // CÁLCULO DINÁMICO: GRÁFICA 1 (Entregas por Día)
+  // CÁLCULO DINÁMICO: GRÁFICA 1 (Volumen de Pedidos Diarios)
   // -------------------------------------------------------------
   const datosEntregasPorDia = useMemo(() => {
     if (!metrics) return [];
@@ -138,24 +150,70 @@ export const AdminDashboardCharts: React.FC<Props> = ({
       return true;
     });
 
-    // Mapear sobre los 7 días ya estandarizados en metrics.entregasPorDia
+    // Mapear sobre los días disponibles en metrics.entregasPorDia
     return metrics.entregasPorDia.map((baseDia) => {
       const delDia = filtradas.filter(
         (e) => e.fechaIso && e.fechaIso.slice(0, 10) === baseDia.fecha
       );
       const totalMin = delDia.reduce((acc, cur) => acc + (cur.duracionMin || 0), 0);
+      let ef = 0;
+      let dat = 0;
+      let tr = 0;
+      delDia.forEach((e) => {
+        const met = (e.metodoPago || "").toLowerCase();
+        if (met.includes("efectivo")) ef++;
+        else if (met.includes("datafono")) dat++;
+        else if (met.includes("transferencia")) tr++;
+        else ef++;
+      });
+
       return {
         ...baseDia,
         entregas: delDia.length,
         duracionPromedio: delDia.length > 0 ? Math.round(totalMin / delDia.length) : 0,
-        totalPlataforma: baseDia.entregas, // Para comparar con el total general si totalizar está activo
+        pedidosTotales: delDia.length,
+        efectivoCount: ef,
+        datafonoCount: dat,
+        transferenciaCount: tr,
+        totalPlataforma: baseDia.entregas,
       };
     });
   }, [metrics, entregasDimension, entregasFiltroItem]);
 
+  // Datos filtrados por rango de días (7, 14, 30 días)
+  const datosEntregasRango = useMemo(() => {
+    const num = Number(entregasRango) || 7;
+    return datosEntregasPorDia.slice(-num);
+  }, [datosEntregasPorDia, entregasRango]);
+
   const totalEntregasFiltradas = useMemo(() => {
-    return datosEntregasPorDia.reduce((acc, cur) => acc + cur.entregas, 0);
-  }, [datosEntregasPorDia]);
+    return datosEntregasRango.reduce((acc, cur) => acc + cur.entregas, 0);
+  }, [datosEntregasRango]);
+
+  const promedioDiarioRango = useMemo(() => {
+    if (datosEntregasRango.length === 0) return 0;
+    return Number((totalEntregasFiltradas / datosEntregasRango.length).toFixed(1));
+  }, [totalEntregasFiltradas, datosEntregasRango]);
+
+  const diaPico = useMemo(() => {
+    if (datosEntregasRango.length === 0) return null;
+    return datosEntregasRango.reduce(
+      (max, cur) => (cur.entregas > (max?.entregas || 0) ? cur : max),
+      datosEntregasRango[0]
+    );
+  }, [datosEntregasRango]);
+
+  const totalesMetodosPago = useMemo(() => {
+    let ef = 0;
+    let dat = 0;
+    let tr = 0;
+    datosEntregasRango.forEach((d) => {
+      ef += d.efectivoCount || 0;
+      dat += d.datafonoCount || 0;
+      tr += d.transferenciaCount || 0;
+    });
+    return { ef, dat, tr };
+  }, [datosEntregasRango]);
 
   // -------------------------------------------------------------
   // CÁLCULO DINÁMICO: GRÁFICA 2 (Horas Trabajadas)
@@ -286,26 +344,74 @@ export const AdminDashboardCharts: React.FC<Props> = ({
   }, [datosMonto]);
 
   // -------------------------------------------------------------
-  // CÁLCULO DINÁMICO: GRÁFICA 4 (Velocidad Minutos por Entrega)
+  // CÁLCULO DINÁMICO: GRÁFICA 4 (Desempeño Promedio de Mensajeros)
   // -------------------------------------------------------------
+  const datosDesempenoMensajeros = useMemo(() => {
+    if (!metrics) return [];
+    let base = metrics.horasPorMensajero || [];
+    if (desempenoFiltroMensajero !== "todos") {
+      base = base.filter((m) => m.usuario === desempenoFiltroMensajero);
+    }
+    return base.map((m, idx) => {
+      const ent = metrics.todasEntregas ? metrics.todasEntregas.filter((e) => e.usuario === m.usuario) : [];
+      const totalMin = ent.reduce((s, e) => s + (e.duracionMin || 0), 0);
+      const promedioMin = ent.length > 0 ? Math.round(totalMin / ent.length) : (m.promedioMinPorEntrega || 0);
+      const entregasPorHora = m.horas > 0 ? Number((m.entregas / m.horas).toFixed(1)) : (m.entregasPorHora || 0);
+
+      return {
+        usuario: m.usuario,
+        label: m.nombre,
+        nombre: m.nombre,
+        sub: `@${m.usuario}`,
+        horas: m.horas,
+        entregas: m.entregas,
+        monto: m.monto,
+        promedioMin,
+        entregasPorHora,
+        score: m.rendimientoScore || Math.min(100, Math.round(entregasPorHora * 35)),
+        color: PALETTE[idx % PALETTE.length],
+      };
+    });
+  }, [metrics, desempenoFiltroMensajero]);
+
+  const promedioEquipoEntregas = useMemo(() => {
+    if (!metrics || metrics.horasPorMensajero.length === 0) return 0;
+    return Number((metrics.totalEntregas / metrics.horasPorMensajero.length).toFixed(1));
+  }, [metrics]);
+
+  const promedioEquipoMinutos = useMemo(() => {
+    return metrics?.promedioMinPorEntrega || 0;
+  }, [metrics]);
+
+  const promedioEquipoEntregasPorHora = useMemo(() => {
+    if (!metrics || metrics.totalHoras === 0) return 0;
+    return Number((metrics.totalEntregas / metrics.totalHoras).toFixed(2));
+  }, [metrics]);
+
+  const mensajeroMasRapido = useMemo(() => {
+    if (!datosDesempenoMensajeros || datosDesempenoMensajeros.length === 0) return null;
+    const conEntregas = datosDesempenoMensajeros.filter((m) => m.promedioMin > 0);
+    if (conEntregas.length === 0) return null;
+    return conEntregas.reduce((min, cur) => (cur.promedioMin < min.promedioMin ? cur : min), conEntregas[0]);
+  }, [datosDesempenoMensajeros]);
+
+  const mensajeroMayorVolumen = useMemo(() => {
+    if (!datosDesempenoMensajeros || datosDesempenoMensajeros.length === 0) return null;
+    return datosDesempenoMensajeros.reduce((max, cur) => (cur.entregas > max.entregas ? cur : max), datosDesempenoMensajeros[0]);
+  }, [datosDesempenoMensajeros]);
+
+  const mensajeroMayorProductividad = useMemo(() => {
+    if (!datosDesempenoMensajeros || datosDesempenoMensajeros.length === 0) return null;
+    const conRitmo = datosDesempenoMensajeros.filter((m) => m.entregasPorHora > 0);
+    if (conRitmo.length === 0) return null;
+    return conRitmo.reduce((max, cur) => (cur.entregasPorHora > max.entregasPorHora ? cur : max), conRitmo[0]);
+  }, [datosDesempenoMensajeros]);
+
   const datosVelocidad = useMemo(() => {
     if (!metrics || !metrics.todasEntregas) return [];
 
     if (velocidadDimension === "mensajeros") {
-      const items = listaMensajeros.map((m, idx) => {
-        const ent = metrics.todasEntregas.filter((e) => e.usuario === m.usuario);
-        const totalMin = ent.reduce((s, e) => s + (e.duracionMin || 0), 0);
-        const promedio = ent.length > 0 ? Math.round(totalMin / ent.length) : 0;
-        return {
-          label: m.nombre,
-          sub: `@${m.usuario}`,
-          promedioMin: promedio,
-          entregas: ent.length,
-          color: PALETTE[idx % PALETTE.length],
-        };
-      }).filter((item) => item.entregas > 0);
-
-      return items;
+      return datosDesempenoMensajeros.filter((item) => item.entregas > 0);
     } else {
       // Clientes
       const items = listaClientes.map((c, idx) => {
@@ -323,7 +429,7 @@ export const AdminDashboardCharts: React.FC<Props> = ({
 
       return items;
     }
-  }, [metrics, velocidadDimension, listaMensajeros, listaClientes]);
+  }, [metrics, velocidadDimension, datosDesempenoMensajeros, listaClientes]);
 
   // Pantalla de carga
   if (cargando && !metrics) {
@@ -503,8 +609,8 @@ export const AdminDashboardCharts: React.FC<Props> = ({
       </div>
 
       {/* ======================================================== */}
-      {/* GRÁFICA 1: VOLUMEN DE ENTREGAS POR DÍA                   */}
-      {/* (Selector: Total / Mensajeros / Clientes + Totalizar)     */}
+      {/* GRÁFICA 1: VOLUMEN DE PEDIDOS DIARIOS                     */}
+      {/* (Selector de Rango 7/14/30d + Total / Mensajero / Cliente)*/}
       {/* ======================================================== */}
       <div
         id="chart-entregas-por-dia-card"
@@ -514,21 +620,61 @@ export const AdminDashboardCharts: React.FC<Props> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F1F5F9]">
           <div>
             <div className="flex items-center gap-2">
-              <Package size={17} className="text-[#123E8F]" />
-              <span className="text-sm font-bold text-[#0A2861] font-['Space_Grotesk']">
-                Volumen de Entregas por Día
+              <Package size={18} className="text-[#123E8F]" />
+              <span className="text-base font-bold text-[#0A2861] font-['Space_Grotesk']">
+                Volumen de Pedidos Diarios
               </span>
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-[#123E8F] border border-blue-200">
-                Últimos 7 días
+                Últimos {entregasRango} días
               </span>
             </div>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              Escoge visualizar el total o filtrar por un mensajero o cliente específico
+              Flujo de pedidos diarios, tendencia de demanda y formas de pago
             </p>
           </div>
 
           {/* Barra de Controles para la Gráfica 1 */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Selector de Rango de Días: 7d | 14d | 30d */}
+            <div className="flex rounded-lg border border-[#CBD5E1] p-0.5 bg-[#F8FAFC] text-xs">
+              <button
+                type="button"
+                id="btn-rango-7d"
+                onClick={() => setEntregasRango("7")}
+                className={`px-2 py-1 font-semibold rounded-md transition-colors cursor-pointer ${
+                  entregasRango === "7"
+                    ? "bg-[#123E8F] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                7 días
+              </button>
+              <button
+                type="button"
+                id="btn-rango-14d"
+                onClick={() => setEntregasRango("14")}
+                className={`px-2 py-1 font-semibold rounded-md transition-colors cursor-pointer ${
+                  entregasRango === "14"
+                    ? "bg-[#123E8F] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                14 días
+              </button>
+              <button
+                type="button"
+                id="btn-rango-30d"
+                onClick={() => setEntregasRango("30")}
+                className={`px-2 py-1 font-semibold rounded-md transition-colors cursor-pointer ${
+                  entregasRango === "30"
+                    ? "bg-[#123E8F] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                30 días
+              </button>
+            </div>
+
             {/* Selector de Dimensión: [Total] | [Mensajeros] | [Clientes] */}
             <div className="flex rounded-lg border border-[#CBD5E1] p-0.5 bg-[#F8FAFC] text-xs">
               <button
@@ -544,7 +690,7 @@ export const AdminDashboardCharts: React.FC<Props> = ({
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
-                ∑ Totalizar
+                Total
               </button>
               <button
                 type="button"
@@ -589,7 +735,7 @@ export const AdminDashboardCharts: React.FC<Props> = ({
                   onChange={(e) => setEntregasFiltroItem(e.target.value)}
                   className="text-xs bg-white border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 pr-7 font-medium text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-[#123E8F] cursor-pointer appearance-none"
                 >
-                  <option value="todos">Todos los mensajeros (Totalizado)</option>
+                  <option value="todos">Todos los mensajeros</option>
                   {listaMensajeros.map((m) => (
                     <option key={m.usuario} value={m.usuario}>
                       {m.nombre} (@{m.usuario})
@@ -608,7 +754,7 @@ export const AdminDashboardCharts: React.FC<Props> = ({
                   onChange={(e) => setEntregasFiltroItem(e.target.value)}
                   className="text-xs bg-white border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 pr-7 font-medium text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-[#123E8F] cursor-pointer appearance-none"
                 >
-                  <option value="todos">Todos los clientes (Totalizado)</option>
+                  <option value="todos">Todos los clientes</option>
                   {listaClientes.map((c) => (
                     <option key={c.nombre} value={c.nombre}>
                       {c.nombre}
@@ -619,46 +765,51 @@ export const AdminDashboardCharts: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Botón Totalizar También (si se seleccionó un filtro específico) */}
-            {entregasFiltroItem !== "todos" && (
-              <button
-                type="button"
-                id="toggle-totalizar-entregas"
-                onClick={() => setEntregasTotalizar(!entregasTotalizar)}
-                className={`flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border font-medium cursor-pointer transition-colors ${
-                  entregasTotalizar
-                    ? "bg-amber-50 text-amber-800 border-amber-300"
-                    : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
-                }`}
-                title="Mostrar la línea del Total General para comparar"
-              >
-                <span>∑ Comparar Total</span>
-              </button>
-            )}
-
-            {/* Alternar Área vs Barras */}
+            {/* Selector de Modo Visual: [Área] | [Barras] | [Por Pago] */}
             <div className="flex rounded-lg border border-[#E1E6EF] overflow-hidden text-xs">
               <button
                 type="button"
-                onClick={() => setEntregasTipoGrafico("area")}
+                onClick={() => {
+                  setEntregasModo("total");
+                  setEntregasTipoGrafico("area");
+                }}
                 className={`px-2.5 py-1 font-medium cursor-pointer transition-colors ${
-                  entregasTipoGrafico === "area"
+                  entregasModo === "total" && entregasTipoGrafico === "area"
                     ? "bg-[#123E8F] text-white"
                     : "bg-white text-[#6B7280] hover:bg-gray-50"
                 }`}
+                title="Ver curva de área continua"
               >
                 Área
               </button>
               <button
                 type="button"
-                onClick={() => setEntregasTipoGrafico("barras")}
+                onClick={() => {
+                  setEntregasModo("total");
+                  setEntregasTipoGrafico("barras");
+                }}
                 className={`px-2.5 py-1 font-medium cursor-pointer transition-colors ${
-                  entregasTipoGrafico === "barras"
+                  entregasModo === "total" && entregasTipoGrafico === "barras"
                     ? "bg-[#123E8F] text-white"
                     : "bg-white text-[#6B7280] hover:bg-gray-50"
                 }`}
+                title="Ver barras de volumen diario"
               >
                 Barras
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEntregasModo("metodosPago");
+                }}
+                className={`px-2.5 py-1 font-medium cursor-pointer transition-colors ${
+                  entregasModo === "metodosPago"
+                    ? "bg-[#123E8F] text-white"
+                    : "bg-white text-[#6B7280] hover:bg-gray-50"
+                }`}
+                title="Ver desglose por forma de pago"
+              >
+                Por Pago
               </button>
             </div>
           </div>
@@ -686,23 +837,113 @@ export const AdminDashboardCharts: React.FC<Props> = ({
 
           <div className="flex items-center gap-3">
             <span className="text-slate-600">
-              Total entregas en periodo: <strong className="text-[#0A2861]">{totalEntregasFiltradas}</strong>
+              Total pedidos en {entregasRango} días: <strong className="text-[#0A2861]">{totalEntregasFiltradas}</strong>
             </span>
-            {entregasTotalizar && entregasFiltroItem !== "todos" && (
-              <span className="text-amber-800 bg-amber-50 px-2 py-0.5 rounded text-[11px] font-semibold border border-amber-200">
-                Línea dorada = Total General ({metrics.totalEntregas})
-              </span>
-            )}
+            <span className="text-amber-800 bg-amber-50 px-2 py-0.5 rounded text-[11px] font-semibold border border-amber-200">
+              Promedio diario: {promedioDiarioRango} pedidos/día
+            </span>
           </div>
         </div>
 
-        {/* Contenedor del gráfico */}
+        {/* Contenedor del gráfico Recharts */}
         <div className="w-full h-[280px]">
           <ResponsiveContainer width="100%" height="100%">
-            {entregasTipoGrafico === "area" ? (
+            {entregasModo === "metodosPago" ? (
+              <BarChart
+                data={datosEntregasRango}
+                margin={{ top: 12, right: 15, left: -20, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  stroke="#94A3B8"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={{ stroke: "#E2E8F0" }}
+                />
+                <YAxis
+                  stroke="#94A3B8"
+                  fontSize={11}
+                  allowDecimals={false}
+                  tickLine={false}
+                  axisLine={false}
+                />
+                <Tooltip
+                  content={({ active, payload }) => {
+                    if (active && payload && payload.length) {
+                      const data = payload[0].payload;
+                      return (
+                        <div className="bg-[#0A2861] text-white p-3 rounded-lg shadow-lg text-xs font-['Inter']">
+                          <div className="font-bold text-amber-300 mb-1">{data.label}</div>
+                          <div className="text-sm font-bold text-white mb-2">
+                            Total del día: {data.entregas} pedidos
+                          </div>
+                          <div className="space-y-1 pt-1 border-t border-blue-800">
+                            <div className="flex items-center justify-between gap-4 text-emerald-300">
+                              <span>💵 Efectivo:</span>
+                              <span className="font-semibold">{data.efectivoCount || 0}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4 text-blue-300">
+                              <span>💳 Datáfono:</span>
+                              <span className="font-semibold">{data.datafonoCount || 0}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4 text-purple-300">
+                              <span>📲 Transferencia:</span>
+                              <span className="font-semibold">{data.transferenciaCount || 0}</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return null;
+                  }}
+                />
+                <ReferenceLine
+                  y={Number(promedioDiarioRango)}
+                  stroke="#D97706"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: `Promedio: ${promedioDiarioRango}`,
+                    position: "top",
+                    fill: "#B45309",
+                    fontSize: 10,
+                  }}
+                />
+                <Legend
+                  verticalAlign="top"
+                  align="right"
+                  iconType="circle"
+                  wrapperStyle={{ fontSize: 11, paddingBottom: 6 }}
+                />
+                <Bar
+                  dataKey="efectivoCount"
+                  name="Efectivo"
+                  stackId="pagos"
+                  fill="#10B981"
+                  radius={[0, 0, 0, 0]}
+                  maxBarSize={40}
+                />
+                <Bar
+                  dataKey="datafonoCount"
+                  name="Datáfono"
+                  stackId="pagos"
+                  fill="#3B82F6"
+                  radius={[0, 0, 0, 0]}
+                  maxBarSize={40}
+                />
+                <Bar
+                  dataKey="transferenciaCount"
+                  name="Transferencia"
+                  stackId="pagos"
+                  fill="#8B5CF6"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={40}
+                />
+              </BarChart>
+            ) : entregasTipoGrafico === "area" ? (
               <AreaChart
-                data={datosEntregasPorDia}
-                margin={{ top: 10, right: 15, left: -20, bottom: 0 }}
+                data={datosEntregasRango}
+                margin={{ top: 12, right: 15, left: -20, bottom: 0 }}
               >
                 <defs>
                   <linearGradient id="colorEntregasGrad" x1="0" y1="0" x2="0" y2="1">
@@ -733,43 +974,39 @@ export const AdminDashboardCharts: React.FC<Props> = ({
                         <div className="bg-[#0A2861] text-white p-3 rounded-lg shadow-lg text-xs font-['Inter']">
                           <div className="font-bold text-amber-300 mb-1">{data.label}</div>
                           <div className="flex items-center justify-between gap-4">
-                            <span className="text-gray-200">Entregas seleccionadas:</span>
+                            <span className="text-gray-200">Pedidos diarios:</span>
                             <span className="font-bold text-base text-white">{data.entregas}</span>
                           </div>
-                          {entregasTotalizar && entregasFiltroItem !== "todos" && (
-                            <div className="flex items-center justify-between gap-4 text-amber-200 mt-1 pt-1 border-t border-blue-800">
-                              <span>Total General del día:</span>
-                              <span className="font-bold">{data.totalPlataforma || data.entregas}</span>
-                            </div>
-                          )}
                           {data.duracionPromedio > 0 && (
                             <div className="text-[11px] text-gray-300 mt-1">
                               Promedio: {data.duracionPromedio} min/entrega
                             </div>
                           )}
+                          <div className="mt-1 pt-1 border-t border-blue-800 text-[11px] text-slate-300 flex items-center justify-between">
+                            <span>Promedio del período:</span>
+                            <span className="font-bold text-amber-300">{promedioDiarioRango} ped/día</span>
+                          </div>
                         </div>
                       );
                     }
                     return null;
                   }}
                 />
-                {/* Si totalizar está activo y se filtró algo específico, mostrar el total de fondo */}
-                {entregasTotalizar && entregasFiltroItem !== "todos" && (
-                  <Area
-                    type="monotone"
-                    dataKey="totalPlataforma"
-                    name="Total Plataforma"
-                    stroke="#D97706"
-                    strokeWidth={1.5}
-                    strokeDasharray="4 4"
-                    fill="#FEF3C7"
-                    fillOpacity={0.2}
-                  />
-                )}
+                <ReferenceLine
+                  y={Number(promedioDiarioRango)}
+                  stroke="#D97706"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: `Promedio: ${promedioDiarioRango} ped/día`,
+                    position: "top",
+                    fill: "#B45309",
+                    fontSize: 10,
+                  }}
+                />
                 <Area
                   type="monotone"
                   dataKey="entregas"
-                  name="Entregas"
+                  name="Pedidos Diarios"
                   stroke="#123E8F"
                   strokeWidth={2.5}
                   fillOpacity={1}
@@ -779,8 +1016,8 @@ export const AdminDashboardCharts: React.FC<Props> = ({
               </AreaChart>
             ) : (
               <BarChart
-                data={datosEntregasPorDia}
-                margin={{ top: 10, right: 15, left: -20, bottom: 0 }}
+                data={datosEntregasRango}
+                margin={{ top: 12, right: 15, left: -20, bottom: 0 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
                 <XAxis
@@ -805,13 +1042,12 @@ export const AdminDashboardCharts: React.FC<Props> = ({
                         <div className="bg-[#0A2861] text-white p-3 rounded-lg shadow-lg text-xs font-['Inter']">
                           <div className="font-bold text-amber-300 mb-1">{data.label}</div>
                           <div className="flex items-center justify-between gap-4">
-                            <span className="text-gray-200">Entregas:</span>
+                            <span className="text-gray-200">Pedidos del día:</span>
                             <span className="font-bold text-base">{data.entregas}</span>
                           </div>
-                          {entregasTotalizar && entregasFiltroItem !== "todos" && (
-                            <div className="flex items-center justify-between gap-4 text-amber-200 mt-1 pt-1 border-t border-blue-800">
-                              <span>Total General del día:</span>
-                              <span className="font-bold">{data.totalPlataforma || data.entregas}</span>
+                          {data.duracionPromedio > 0 && (
+                            <div className="text-[11px] text-gray-300 mt-1">
+                              Promedio: {data.duracionPromedio} min/entrega
                             </div>
                           )}
                         </div>
@@ -820,47 +1056,65 @@ export const AdminDashboardCharts: React.FC<Props> = ({
                     return null;
                   }}
                 />
-                {entregasTotalizar && entregasFiltroItem !== "todos" && (
-                  <Bar
-                    dataKey="totalPlataforma"
-                    name="Total Plataforma"
-                    fill="#D97706"
-                    opacity={0.3}
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={40}
-                  />
-                )}
+                <ReferenceLine
+                  y={Number(promedioDiarioRango)}
+                  stroke="#D97706"
+                  strokeDasharray="4 4"
+                  label={{
+                    value: `Promedio: ${promedioDiarioRango} ped/día`,
+                    position: "top",
+                    fill: "#B45309",
+                    fontSize: 10,
+                  }}
+                />
                 <Bar
                   dataKey="entregas"
-                  name="Entregas"
+                  name="Pedidos Diarios"
                   fill="#123E8F"
                   radius={[6, 6, 0, 0]}
                   maxBarSize={45}
-                />
+                >
+                  {datosEntregasRango.map((entry, index) => (
+                    <Cell
+                      key={`cell-dia-${index}`}
+                      fill={entry.entregas >= Number(promedioDiarioRango) ? "#123E8F" : "#60A5FA"}
+                    />
+                  ))}
+                </Bar>
               </BarChart>
             )}
           </ResponsiveContainer>
         </div>
 
         {/* Resumen inferior del gráfico de días */}
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#F1F5F9] text-center">
-          <div className="p-2 bg-[#F8FAFC] rounded-lg">
-            <span className="text-[11px] text-[#6B7280] block">Promedio diario filtrado</span>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#F1F5F9] text-center">
+          <div className="p-2.5 bg-[#F8FAFC] rounded-lg">
+            <span className="text-[11px] text-[#6B7280] block">Promedio diario ({entregasRango}d)</span>
             <span className="text-sm font-bold text-[#0A2861]">
-              {(totalEntregasFiltradas / Math.max(datosEntregasPorDia.length, 1)).toFixed(1)} pedidos/día
+              {promedioDiarioRango} pedidos/día
             </span>
           </div>
-          <div className="p-2 bg-[#F8FAFC] rounded-lg">
-            <span className="text-[11px] text-[#6B7280] block">Días con despacho</span>
-            <span className="text-sm font-bold text-[#0A2861]">
-              {datosEntregasPorDia.filter((d) => d.entregas > 0).length} / {datosEntregasPorDia.length}
+          <div className="p-2.5 bg-[#F8FAFC] rounded-lg">
+            <span className="text-[11px] text-[#6B7280] block">Total pedidos período</span>
+            <span className="text-sm font-bold text-emerald-700">
+              {totalEntregasFiltradas} pedidos
             </span>
           </div>
-          <div className="p-2 bg-[#F8FAFC] rounded-lg">
+          <div className="p-2.5 bg-[#F8FAFC] rounded-lg">
             <span className="text-[11px] text-[#6B7280] block">Día pico</span>
             <span className="text-sm font-bold text-[#0A2861]">
-              {diaTop ? `${diaTop.diaSemana} (${diaTop.entregas})` : "N/D"}
+              {diaPico ? `${diaPico.diaSemana} (${diaPico.entregas})` : "N/D"}
             </span>
+          </div>
+          <div className="p-2.5 bg-[#F8FAFC] rounded-lg text-left sm:text-center">
+            <span className="text-[11px] text-[#6B7280] block">Métodos de pago</span>
+            <div className="flex items-center justify-center gap-1.5 text-[11px] font-semibold mt-0.5">
+              <span className="text-emerald-700">{totalesMetodosPago.ef} Ef</span>
+              <span className="text-slate-400">·</span>
+              <span className="text-blue-700">{totalesMetodosPago.dat} Dat</span>
+              <span className="text-slate-400">·</span>
+              <span className="text-purple-700">{totalesMetodosPago.tr} Tr</span>
+            </div>
           </div>
         </div>
       </div>
@@ -1339,154 +1593,506 @@ export const AdminDashboardCharts: React.FC<Props> = ({
       </div>
 
       {/* ======================================================== */}
-      {/* GRÁFICA 4: TIEMPO PROMEDIO POR ENTREGA (VELOCIDAD)       */}
-      {/* (Selector: [Mensajeros | Clientes] + Totalizar promedio)  */}
+      {/* GRÁFICA 4: DESEMPEÑO PROMEDIO DE LOS MENSAJEROS          */}
+      {/* (Análisis de Productividad, Velocidad y Tasa de Entrega) */}
       {/* ======================================================== */}
       <div
-        id="chart-velocidad-card"
-        className="bg-white p-5 rounded-xl border border-[#E1E6EF] shadow-xs flex flex-col justify-between gap-4"
+        id="chart-desempeno-mensajeros-card"
+        className="bg-white p-5 rounded-xl border border-[#E1E6EF] shadow-xs flex flex-col gap-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#F1F5F9]">
+        {/* Encabezado con selector de métricas y filtro */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#F1F5F9]">
           <div>
-            <div className="flex items-center gap-1.5">
-              <TrendingUp size={16} className="text-emerald-600" />
-              <span className="text-sm font-bold text-[#0A2861] font-['Space_Grotesk']">
-                Rendimiento de Entrega (Minutos Promedio)
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-amber-100 text-amber-800">
+                <Trophy size={18} />
+              </div>
+              <span className="text-base font-bold text-[#0A2861] font-['Space_Grotesk']">
+                Desempeño Promedio de los Mensajeros
+              </span>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Comparativa vs Promedio Equipo
               </span>
             </div>
             <p className="text-xs text-[#6B7280] mt-0.5">
-              Duración promedio por cada despacho completado
+              Evaluación de volumen, velocidad promedio de entrega y ritmo operativo (pedidos/hora)
             </p>
           </div>
 
-          {/* Selector [Mensajeros | Clientes] y [Totalizar promedio] */}
-          <div className="flex items-center gap-2">
+          {/* Controles interactivos: Métrica + Filtro Mensajero + Promedio */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Selector de Métrica */}
             <div className="flex rounded-lg border border-[#CBD5E1] p-0.5 bg-[#F8FAFC] text-xs">
               <button
                 type="button"
-                id="vel-dim-mensajeros"
-                onClick={() => setVelocidadDimension("mensajeros")}
+                id="btn-desempeno-productividad"
+                onClick={() => setDesempenoMetrica("productividad")}
                 className={`flex items-center gap-1 px-2.5 py-1 font-semibold rounded-md transition-colors cursor-pointer ${
-                  velocidadDimension === "mensajeros"
+                  desempenoMetrica === "productividad"
                     ? "bg-[#123E8F] text-white shadow-xs"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
-                <Users size={12} />
-                <span>Mensajeros</span>
+                <Zap size={12} />
+                <span>Productividad</span>
               </button>
               <button
                 type="button"
-                id="vel-dim-clientes"
-                onClick={() => setVelocidadDimension("clientes")}
+                id="btn-desempeno-velocidad"
+                onClick={() => setDesempenoMetrica("velocidad")}
                 className={`flex items-center gap-1 px-2.5 py-1 font-semibold rounded-md transition-colors cursor-pointer ${
-                  velocidadDimension === "clientes"
+                  desempenoMetrica === "velocidad"
                     ? "bg-[#123E8F] text-white shadow-xs"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
-                <Building2 size={12} />
-                <span>Clientes</span>
+                <Timer size={12} />
+                <span>Velocidad (Minutos)</span>
+              </button>
+              <button
+                type="button"
+                id="btn-desempeno-volumen"
+                onClick={() => setDesempenoMetrica("volumen_horas")}
+                className={`flex items-center gap-1 px-2.5 py-1 font-semibold rounded-md transition-colors cursor-pointer ${
+                  desempenoMetrica === "volumen_horas"
+                    ? "bg-[#123E8F] text-white shadow-xs"
+                    : "text-[#475569] hover:text-[#0F172A]"
+                }`}
+              >
+                <Clock size={12} />
+                <span>Volumen vs Horas</span>
               </button>
             </div>
 
-            {/* Totalizar promedio como referencia */}
+            {/* Filtro individual de mensajero */}
+            <div className="relative">
+              <select
+                id="select-desempeno-mensajero"
+                value={desempenoFiltroMensajero}
+                onChange={(e) => setDesempenoFiltroMensajero(e.target.value)}
+                className="text-xs bg-white border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 pr-7 font-medium text-[#0F172A] focus:outline-none focus:ring-1 focus:ring-[#123E8F] cursor-pointer appearance-none"
+              >
+                <option value="todos">Todos los mensajeros</option>
+                {listaMensajeros.map((m) => (
+                  <option key={m.usuario} value={m.usuario}>
+                    {m.nombre} (@{m.usuario})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={13} className="absolute right-2 top-2.5 text-gray-400 pointer-events-none" />
+            </div>
+
+            {/* Toggle Promedio del Equipo */}
             <button
               type="button"
-              id="toggle-totalizar-velocidad"
-              onClick={() => setVelocidadTotalizar(!velocidadTotalizar)}
-              className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
-                velocidadTotalizar
+              id="toggle-promedio-equipo"
+              onClick={() => setDesempenoMostrarPromedio(!desempenoMostrarPromedio)}
+              className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                desempenoMostrarPromedio
                   ? "bg-[#0A2861] text-white border-[#0A2861]"
                   : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
               }`}
-              title="Mostrar línea de promedio global de la plataforma"
+              title="Mostrar línea de referencia con el promedio del equipo"
             >
-              <span>∑ Promedio Global ({metrics.promedioMinPorEntrega} min)</span>
+              <span>∑ Línea de Promedio</span>
             </button>
           </div>
         </div>
 
-        <div className="w-full h-[240px]">
-          {datosVelocidad.length === 0 ? (
+        {/* 4 Tarjetas de Rendimiento y Benchmarks del Equipo */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {/* Card 1: Promedio General del Equipo */}
+          <div className="p-3 bg-gradient-to-br from-blue-50 to-indigo-50/60 rounded-xl border border-blue-200">
+            <span className="text-[11px] font-semibold text-blue-900 block">
+              Promedio General Equipo
+            </span>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-xl font-bold text-[#0A2861] font-['Space_Grotesk']">
+                {promedioEquipoEntregas}
+              </span>
+              <span className="text-xs text-blue-700 font-medium">pedidos/mensajero</span>
+            </div>
+            <div className="mt-1 text-[11px] text-blue-800 font-medium flex items-center gap-1">
+              <Timer size={11} />
+              <span>{promedioEquipoMinutos} min prom. por pedido</span>
+            </div>
+          </div>
+
+          {/* Card 2: Mensajero Más Veloz */}
+          <div className="p-3 bg-gradient-to-br from-emerald-50 to-teal-50/60 rounded-xl border border-emerald-200">
+            <span className="text-[11px] font-semibold text-emerald-900 block">
+              ⚡ Mensajero Más Veloz
+            </span>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-base font-bold text-emerald-950 truncate max-w-[120px]">
+                {mensajeroMasRapido ? mensajeroMasRapido.nombre : "Sin datos"}
+              </span>
+            </div>
+            <div className="mt-1 text-[11px] text-emerald-800 font-semibold flex items-center gap-1">
+              <span>{mensajeroMasRapido ? `${mensajeroMasRapido.promedioMin} min/entrega` : "N/D"}</span>
+              {mensajeroMasRapido && (
+                <span className="text-emerald-600 font-normal">({mensajeroMasRapido.entregas} pedidos)</span>
+              )}
+            </div>
+          </div>
+
+          {/* Card 3: Mayor Volumen de Entregas */}
+          <div className="p-3 bg-gradient-to-br from-amber-50 to-orange-50/60 rounded-xl border border-amber-200">
+            <span className="text-[11px] font-semibold text-amber-900 block">
+              📦 Mayor Volumen
+            </span>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-base font-bold text-amber-950 truncate max-w-[120px]">
+                {mensajeroMayorVolumen ? mensajeroMayorVolumen.nombre : "Sin datos"}
+              </span>
+            </div>
+            <div className="mt-1 text-[11px] text-amber-800 font-semibold flex items-center gap-1">
+              <span>{mensajeroMayorVolumen ? `${mensajeroMayorVolumen.entregas} pedidos` : "N/D"}</span>
+              {mensajeroMayorVolumen && (
+                <span className="text-amber-600 font-normal">({mensajeroMayorVolumen.horas}h laboradas)</span>
+              )}
+            </div>
+          </div>
+
+          {/* Card 4: Mayor Ritmo de Despachos */}
+          <div className="p-3 bg-gradient-to-br from-purple-50 to-fuchsia-50/60 rounded-xl border border-purple-200">
+            <span className="text-[11px] font-semibold text-purple-900 block">
+              🚀 Mayor Ritmo (Pedidos/Hora)
+            </span>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-base font-bold text-purple-950 truncate max-w-[120px]">
+                {mensajeroMayorProductividad ? mensajeroMayorProductividad.nombre : "Sin datos"}
+              </span>
+            </div>
+            <div className="mt-1 text-[11px] text-purple-800 font-semibold flex items-center gap-1">
+              <span>{mensajeroMayorProductividad ? `${mensajeroMayorProductividad.entregasPorHora} ped/h` : "N/D"}</span>
+              <span className="text-purple-600 font-normal">
+                (promedio equipo: {promedioEquipoEntregasPorHora})
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Gráfico Recharts de Desempeño */}
+        <div className="w-full h-[290px]">
+          {datosDesempenoMensajeros.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-[#6B7280]">
-              No hay pedidos finalizados para medir duración promedio.
+              No hay registros de mensajeros para graficar el desempeño promedio.
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={datosVelocidad}
-                margin={{ top: 15, right: 15, left: -10, bottom: 20 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  stroke="#94A3B8"
-                  fontSize={11}
-                  tickLine={false}
-                  tick={{ fill: "#475569" }}
-                  tickFormatter={(val) => (val.length > 15 ? val.slice(0, 13) + "..." : val)}
-                />
-                <YAxis
-                  stroke="#94A3B8"
-                  fontSize={11}
-                  tickLine={false}
-                  unit="m"
-                />
-                <Tooltip
-                  content={({ active, payload }) => {
-                    if (active && payload && payload.length) {
-                      const data = payload[0].payload;
-                      return (
-                        <div className="bg-[#0A2861] text-white p-3 rounded-lg shadow-lg text-xs font-['Inter']">
-                          <div className="font-bold text-amber-300 mb-1">{data.label}</div>
-                          <div className="flex items-center justify-between gap-4">
-                            <span className="text-gray-200">Promedio de entrega:</span>
-                            <span className="font-bold text-base text-white">{data.promedioMin} min</span>
-                          </div>
-                          <div className="flex items-center justify-between gap-4 text-gray-300 mt-1">
-                            <span>Despachos realizados:</span>
-                            <span>{data.entregas}</span>
-                          </div>
-                          {velocidadTotalizar && (
-                            <div className="flex items-center justify-between gap-4 text-emerald-300 mt-1 pt-1 border-t border-blue-800">
-                              <span>Promedio de la plataforma:</span>
-                              <span>{metrics.promedioMinPorEntrega} min</span>
+              {desempenoMetrica === "productividad" ? (
+                <ComposedChart
+                  data={datosDesempenoMensajeros}
+                  margin={{ top: 15, right: 20, left: -10, bottom: 25 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    stroke="#94A3B8"
+                    fontSize={11}
+                    tickLine={false}
+                    interval={0}
+                    tick={{ fill: "#475569" }}
+                    tickFormatter={(val) => (val.length > 14 ? val.slice(0, 12) + "..." : val)}
+                  />
+                  <YAxis
+                    stroke="#94A3B8"
+                    fontSize={11}
+                    tickLine={false}
+                    allowDecimals={false}
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (active && payload && payload.length) {
+                        const data = payload[0].payload;
+                        return (
+                          <div className="bg-[#0A2861] text-white p-3 rounded-lg shadow-lg text-xs font-['Inter']">
+                            <div className="font-bold text-amber-300 text-sm">{data.nombre}</div>
+                            <div className="text-gray-300 text-[11px] mb-2">{data.sub}</div>
+                            <div className="space-y-1 pt-1 border-t border-blue-800">
+                              <div className="flex items-center justify-between gap-4">
+                                <span className="text-gray-200">Pedidos Entregados:</span>
+                                <span className="font-bold text-base text-white">{data.entregas}</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-4 text-emerald-300">
+                                <span>Ritmo de entrega:</span>
+                                <span className="font-bold">{data.entregasPorHora} ped/h</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-4 text-blue-200">
+                                <span>Tiempo promedio:</span>
+                                <span>{data.promedioMin} min/pedido</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-4 text-gray-300">
+                                <span>Horas trabajadas:</span>
+                                <span>{data.horas} h</span>
+                              </div>
                             </div>
-                          )}
-                        </div>
-                      );
-                    }
-                    return null;
-                  }}
-                />
-                {velocidadTotalizar && metrics.promedioMinPorEntrega > 0 && (
-                  <ReferenceLine
-                    y={metrics.promedioMinPorEntrega}
-                    stroke="#D97706"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: `Promedio Plataforma: ${metrics.promedioMinPorEntrega} min`,
-                      position: "top",
-                      fill: "#B45309",
-                      fontSize: 11,
+                          </div>
+                        );
+                      }
+                      return null;
                     }}
                   />
-                )}
-                <Bar
-                  dataKey="promedioMin"
-                  name="Minutos"
-                  fill="#0D9488"
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={45}
+                  {desempenoMostrarPromedio && promedioEquipoEntregas > 0 && (
+                    <ReferenceLine
+                      y={promedioEquipoEntregas}
+                      stroke="#D97706"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: `Promedio Equipo: ${promedioEquipoEntregas} ped`,
+                        position: "top",
+                        fill: "#B45309",
+                        fontSize: 10,
+                      }}
+                    />
+                  )}
+                  <Legend
+                    verticalAlign="top"
+                    align="right"
+                    wrapperStyle={{ fontSize: 11, paddingBottom: 6 }}
+                  />
+                  <Bar
+                    dataKey="entregas"
+                    name="Pedidos Entregados"
+                    fill="#123E8F"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={45}
+                  >
+                    {datosDesempenoMensajeros.map((entry, index) => (
+                      <Cell
+                        key={`cell-prod-${index}`}
+                        fill={entry.entregas >= promedioEquipoEntregas ? "#123E8F" : "#3B82F6"}
+                      />
+                    ))}
+                  </Bar>
+                  <Line
+                    type="monotone"
+                    dataKey="entregasPorHora"
+                    name="Tasa Pedidos / Hora"
+                    stroke="#0D9488"
+                    strokeWidth={2.5}
+                    dot={{ r: 4, fill: "#0D9488", strokeWidth: 2, stroke: "#fff" }}
+                  />
+                </ComposedChart>
+              ) : desempenoMetrica === "velocidad" ? (
+                <BarChart
+                  data={datosDesempenoMensajeros}
+                  margin={{ top: 15, right: 15, left: -10, bottom: 25 }}
                 >
-                  {datosVelocidad.map((entry, index) => (
-                    <Cell key={`cell-vel-${index}`} fill={entry.color} />
-                  ))}
-                </Bar>
-              </BarChart>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    stroke="#94A3B8"
+                    fontSize={11}
+                    tickLine={false}
+                    interval={0}
+                    tick={{ fill: "#475569" }}
+                    tickFormatter={(val) => (val.length > 14 ? val.slice(0, 12) + "..." : val)}
+                  />
+                  <YAxis
+                    stroke="#94A3B8"
+                    fontSize={11}
+                    tickLine={false}
+                    unit="m"
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (active && payload && payload.length) {
+                        const data = payload[0].payload;
+                        return (
+                          <div className="bg-[#0A2861] text-white p-3 rounded-lg shadow-lg text-xs font-['Inter']">
+                            <div className="font-bold text-amber-300 text-sm">{data.nombre}</div>
+                            <div className="text-gray-300 text-[11px] mb-2">{data.sub}</div>
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="text-gray-200">Tiempo promedio:</span>
+                              <span className="font-bold text-base text-white">{data.promedioMin} min</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4 text-emerald-300 mt-1">
+                              <span>Pedidos entregados:</span>
+                              <span className="font-semibold">{data.entregas}</span>
+                            </div>
+                            {promedioEquipoMinutos > 0 && (
+                              <div className="flex items-center justify-between gap-4 text-amber-200 mt-1 pt-1 border-t border-blue-800">
+                                <span>Promedio del equipo:</span>
+                                <span>{promedioEquipoMinutos} min</span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+                      return null;
+                    }}
+                  />
+                  {desempenoMostrarPromedio && promedioEquipoMinutos > 0 && (
+                    <ReferenceLine
+                      y={promedioEquipoMinutos}
+                      stroke="#D97706"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: `Promedio Equipo: ${promedioEquipoMinutos} min`,
+                        position: "top",
+                        fill: "#B45309",
+                        fontSize: 10,
+                      }}
+                    />
+                  )}
+                  <Bar
+                    dataKey="promedioMin"
+                    name="Minutos por Entrega"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={45}
+                  >
+                    {datosDesempenoMensajeros.map((entry, index) => (
+                      <Cell
+                        key={`cell-vel-${index}`}
+                        fill={
+                          entry.promedioMin > 0 && entry.promedioMin <= promedioEquipoMinutos
+                            ? "#059669"
+                            : "#2563EB"
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              ) : (
+                <BarChart
+                  data={datosDesempenoMensajeros}
+                  margin={{ top: 15, right: 15, left: -10, bottom: 25 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    stroke="#94A3B8"
+                    fontSize={11}
+                    tickLine={false}
+                    interval={0}
+                    tick={{ fill: "#475569" }}
+                    tickFormatter={(val) => (val.length > 14 ? val.slice(0, 12) + "..." : val)}
+                  />
+                  <YAxis
+                    stroke="#94A3B8"
+                    fontSize={11}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (active && payload && payload.length) {
+                        const data = payload[0].payload;
+                        return (
+                          <div className="bg-[#0A2861] text-white p-3 rounded-lg shadow-lg text-xs font-['Inter']">
+                            <div className="font-bold text-amber-300 text-sm">{data.nombre}</div>
+                            <div className="text-gray-300 text-[11px] mb-2">{data.sub}</div>
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="text-gray-200">Pedidos entregados:</span>
+                              <span className="font-bold text-emerald-300 text-sm">{data.entregas}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4 mt-1">
+                              <span className="text-gray-200">Horas de turno:</span>
+                              <span className="font-bold text-indigo-300">{data.horas} h</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4 text-amber-200 mt-1 pt-1 border-t border-blue-800">
+                              <span>Tasa promedio:</span>
+                              <span>{data.entregasPorHora} pedidos/hora</span>
+                            </div>
+                          </div>
+                        );
+                      }
+                      return null;
+                    }}
+                  />
+                  <Legend
+                    verticalAlign="top"
+                    align="right"
+                    wrapperStyle={{ fontSize: 11, paddingBottom: 6 }}
+                  />
+                  <Bar
+                    dataKey="entregas"
+                    name="Pedidos Entregados"
+                    fill="#123E8F"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={38}
+                  />
+                  <Bar
+                    dataKey="horas"
+                    name="Horas de Turno"
+                    fill="#6366F1"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={38}
+                  />
+                </BarChart>
+              )}
             </ResponsiveContainer>
           )}
+        </div>
+
+        {/* Fichas individuales de desempeño de cada mensajero */}
+        <div className="pt-3 border-t border-[#F1F5F9] flex flex-col gap-2">
+          <div className="text-xs font-bold text-slate-700 flex items-center justify-between">
+            <span>Desglose Individual vs Promedio del Equipo</span>
+            <span className="text-slate-400 font-normal">
+              Mostrando {datosDesempenoMensajeros.length} mensajero(s)
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {datosDesempenoMensajeros.map((m) => {
+              const esSobrePromedio = m.entregas >= promedioEquipoEntregas;
+              const esVeloz = m.promedioMin > 0 && m.promedioMin <= promedioEquipoMinutos;
+
+              return (
+                <div
+                  key={m.usuario}
+                  className="p-3 rounded-xl border border-slate-200 bg-[#F8FAFC] flex flex-col justify-between gap-2 shadow-2xs hover:bg-slate-50 transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-[#0A2861] block leading-tight">
+                        {m.nombre}
+                      </span>
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {m.sub}
+                      </span>
+                    </div>
+
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0 ${
+                        esSobrePromedio
+                          ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                      }`}
+                    >
+                      {esSobrePromedio ? (
+                        <>
+                          <CheckCheck size={10} />
+                          <span>Alto Rendimiento</span>
+                        </>
+                      ) : (
+                        <span>En Operación</span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1 pt-1.5 border-t border-slate-200 text-center">
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">Pedidos</span>
+                      <span className="text-xs font-bold text-slate-800">{m.entregas}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">Ritmo</span>
+                      <span className="text-xs font-bold text-emerald-700">{m.entregasPorHora} ped/h</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">Tiempo</span>
+                      <span className={`text-xs font-bold ${esVeloz ? "text-emerald-700" : "text-blue-700"}`}>
+                        {m.promedioMin > 0 ? `${m.promedioMin}m` : "-"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

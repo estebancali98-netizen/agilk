@@ -9,6 +9,7 @@ interface LiveGPSMapProps {
   usuario?: string;
   altura?: number;
   zoom?: number;
+  destino?: string;
 }
 
 // Distancia en metros entre dos coordenadas (Haversine)
@@ -33,6 +34,7 @@ export const LiveGPSMap = memo(function LiveGPSMap({
   usuario,
   altura = 145,
   zoom = 16,
+  destino,
 }: LiveGPSMapProps) {
   // Coordenadas estabilizadas para el iframe para evitar que parpadee / parpadeo continuo
   const [mapCoords, setMapCoords] = useState<{ lat: number; lng: number } | null>(
@@ -88,9 +90,18 @@ export const LiveGPSMap = memo(function LiveGPSMap({
   }
 
   const activeCoords = mapCoords || coords!;
-  const mapSrc = `https://maps.google.com/maps?q=${activeCoords.lat},${activeCoords.lng}&z=${zoom}&output=embed`;
-  const googleMapsUrl = `https://www.google.com/maps?q=${activeCoords.lat},${activeCoords.lng}`;
-  const wazeUrl = `https://waze.com/ul?ll=${activeCoords.lat},${activeCoords.lng}&navigate=yes`;
+  const esRuta = Boolean(destino && destino.trim());
+  const mapSrc = esRuta
+    ? `https://maps.google.com/maps?saddr=${activeCoords.lat},${activeCoords.lng}&daddr=${encodeURIComponent(destino!)}&output=embed`
+    : `https://maps.google.com/maps?q=${activeCoords.lat},${activeCoords.lng}&z=${zoom}&output=embed`;
+
+  const googleMapsUrl = esRuta
+    ? `https://www.google.com/maps/dir/?api=1&origin=${activeCoords.lat},${activeCoords.lng}&destination=${encodeURIComponent(destino!)}`
+    : `https://www.google.com/maps?q=${activeCoords.lat},${activeCoords.lng}`;
+
+  const wazeUrl = esRuta
+    ? `https://waze.com/ul?q=${encodeURIComponent(destino!)}&navigate=yes`
+    : `https://waze.com/ul?ll=${activeCoords.lat},${activeCoords.lng}&navigate=yes`;
 
   return (
     <div
@@ -105,7 +116,7 @@ export const LiveGPSMap = memo(function LiveGPSMap({
     >
       <iframe
         id={`live-gps-iframe${usuario ? `-${usuario}` : ""}`}
-        title="Ubicación GPS en vivo"
+        title={esRuta ? "Ruta y Ubicación GPS en vivo" : "Ubicación GPS en vivo"}
         width="100%"
         height={altura}
         style={{
@@ -117,7 +128,7 @@ export const LiveGPSMap = memo(function LiveGPSMap({
         src={mapSrc}
       />
 
-      {/* Barra de estado y accesos rápidos inferiores sin recargar */}
+      {/* Barra de estado y accesos rápidos inferiores */}
       <div
         style={{
           padding: "6px 10px",
@@ -142,7 +153,9 @@ export const LiveGPSMap = memo(function LiveGPSMap({
               boxShadow: "0 0 6px #22C55E",
             }}
           />
-          <span style={{ fontWeight: 600, color: "#4ADE80" }}>GPS Activo</span>
+          <span style={{ fontWeight: 600, color: "#4ADE80" }}>
+            {esRuta ? "Ruta en Vivo" : "GPS Activo"}
+          </span>
           <span style={{ color: "#94A3B8" }}>
             ({activeCoords.lat.toFixed(4)}, {activeCoords.lng.toFixed(4)})
           </span>
@@ -162,7 +175,7 @@ export const LiveGPSMap = memo(function LiveGPSMap({
               fontWeight: 600,
             }}
           >
-            Maps <ExternalLink size={10} />
+            Google Maps <ExternalLink size={10} />
           </a>
           <a
             href={wazeUrl}

@@ -163,6 +163,10 @@ export interface EntregaDiaChartData {
   diaSemana: string;
   entregas: number;
   duracionPromedio: number;
+  pedidosTotales?: number;
+  efectivoCount?: number;
+  datafonoCount?: number;
+  transferenciaCount?: number;
 }
 
 export interface HorasMensajeroChartData {
@@ -171,6 +175,9 @@ export interface HorasMensajeroChartData {
   horas: number;
   entregas: number;
   monto: number;
+  promedioMinPorEntrega?: number;
+  entregasPorHora?: number;
+  rendimientoScore?: number;
 }
 
 export interface HorasClienteChartData {
@@ -226,6 +233,9 @@ export interface DashboardMetricsData {
   todasEntregas: RawEntregaItem[];
   listaMensajeros: MensajeroInfo[];
   listaClientes: ClienteInfo[];
+  promedioEntregasPorMensajero?: number;
+  promedioHorasPorMensajero?: number;
+  promedioEntregasPorHoraGeneral?: number;
 }
 
 export type TipoNotificacion = "entrega_completada" | "limite_horas";

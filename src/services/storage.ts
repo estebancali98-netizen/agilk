@@ -222,8 +222,37 @@ export async function guardarUbicacion(usuario: string, coords: UbicacionCoords)
   try {
     const docRef = doc(db, "ubicaciones", sanitizarDocId(usuario));
     await setDoc(docRef, { ...coords, usuario, ts: coords.ts || Date.now() }, { merge: true });
+    
+    // También reflejar en turnos_activos para sincronización inmediata de monitoreo y clientes
+    const turnoDocRef = doc(db, "turnos_activos", sanitizarDocId(usuario));
+    await setDoc(turnoDocRef, { coords, actualizadoTs: Date.now() }, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `ubicaciones/${usuario}`);
+  }
+}
+
+export function suscribirUbicacion(
+  usuario: string,
+  callback: (coords: UbicacionCoords | null) => void
+): () => void {
+  try {
+    const docRef = doc(db, "ubicaciones", sanitizarDocId(usuario));
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as UbicacionCoords;
+          callback(data);
+        } else {
+          callback(null);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, `ubicaciones/${usuario}`);
+      }
+    );
+  } catch {
+    return () => {};
   }
 }
 
@@ -518,6 +547,42 @@ export async function guardarPedidosComercio(cliente: string, pedidos: PedidoCli
   return guardarLista<PedidoCliente>(`agilk-pedidos-comercio:${cliente}`, pedidos);
 }
 
+// Lectura de todos los pedidos solicitados/pendientes en la plataforma
+export async function leerTodosPedidosPendientes(clienteFiltro?: string): Promise<PedidoCliente[]> {
+  try {
+    const todos = await leerLista<PedidoCliente>("agilk-pedidos-solicitados-global");
+    let pendientes = (todos || []).filter(
+      (p) => p && (p.estado === "pendiente" || p.estado === "solicitado")
+    );
+    if (clienteFiltro && clienteFiltro.trim()) {
+      const cLower = clienteFiltro.toLowerCase().trim();
+      pendientes = pendientes.filter((p) => p.cliente && p.cliente.toLowerCase().trim() === cLower);
+    }
+    return pendientes;
+  } catch {
+    if (clienteFiltro) {
+      return leerPedidosComercio(clienteFiltro);
+    }
+    return [];
+  }
+}
+
+// Suscripción reactiva global a pedidos pendientes
+export function suscribirPedidosPendientesGlobal(
+  callback: (pedidos: PedidoCliente[]) => void
+): () => void {
+  return suscribirListaAppData<PedidoCliente>("agilk-pedidos-solicitados-global", (lista) => {
+    if (lista && Array.isArray(lista)) {
+      const pendientes = lista.filter(
+        (p) => p && (p.estado === "pendiente" || p.estado === "solicitado")
+      );
+      callback(pendientes);
+    } else {
+      callback([]);
+    }
+  });
+}
+
 export async function crearPedidoComercio(
   cliente: string,
   datos: Omit<PedidoCliente, "id" | "creadoTs">
@@ -536,6 +601,15 @@ export async function crearPedidoComercio(
   const lista = await leerPedidosComercio(cliente);
   const nuevaLista = [nuevo, ...lista];
   await guardarPedidosComercio(cliente, nuevaLista);
+
+  // Sincronizar en la lista unificada global de pedidos para que aparezca al instante a todos los mensajeros
+  try {
+    const listaGlobal = await leerLista<PedidoCliente>("agilk-pedidos-solicitados-global");
+    const globalActualizada = [nuevo, ...listaGlobal.filter((p) => p.id !== id)];
+    await guardarLista("agilk-pedidos-solicitados-global", globalActualizada);
+  } catch (err) {
+    console.warn("Aviso al registrar pedido en lista global:", err);
+  }
 
   // Notificación al sistema / admin
   try {
@@ -596,6 +670,18 @@ export async function aceptarPedidoComercio(
 
     lista[index] = pedidoActualizado;
     await guardarPedidosComercio(cliente, lista);
+
+    // Sincronizar en la lista unificada global
+    try {
+      const listaGlobal = await leerLista<PedidoCliente>("agilk-pedidos-solicitados-global");
+      const gIndex = listaGlobal.findIndex((p) => p.id === pedidoId);
+      if (gIndex !== -1) {
+        listaGlobal[gIndex] = pedidoActualizado;
+        await guardarLista("agilk-pedidos-solicitados-global", listaGlobal);
+      }
+    } catch (e) {
+      console.warn("Aviso sincronizando aceptación global:", e);
+    }
 
     // Agregar a la lista de pedidos en ruta del turno del mensajero
     const pedidosMensajero = await leerLista<Pedido>(`agilk-pedidos-locales:${mensajeroUsuario}`);
@@ -681,6 +767,22 @@ export async function rechazarPedidoComercio(
     };
 
     await guardarPedidosComercio(cliente, lista);
+
+    // Sincronizar también en lista global
+    try {
+      const listaGlobal = await leerLista<PedidoCliente>("agilk-pedidos-solicitados-global");
+      const gIndex = listaGlobal.findIndex((p) => p.id === pedidoId);
+      if (gIndex !== -1) {
+        listaGlobal[gIndex] = {
+          ...listaGlobal[gIndex],
+          rechazadoPor,
+        };
+        await guardarLista("agilk-pedidos-solicitados-global", listaGlobal);
+      }
+    } catch (e) {
+      console.warn("Aviso al actualizar rechazo global:", e);
+    }
+
     return { success: true };
   } catch (err) {
     console.error("Error al rechazar pedido:", err);
@@ -695,9 +797,23 @@ export async function actualizarPedidoComercio(
 ): Promise<boolean> {
   const lista = await leerPedidosComercio(cliente);
   const index = lista.findIndex((p) => p.id === pedidoId);
-  if (index === -1) return false;
-  lista[index] = { ...lista[index], ...cambios };
-  return guardarPedidosComercio(cliente, lista);
+  if (index !== -1) {
+    lista[index] = { ...lista[index], ...cambios };
+    await guardarPedidosComercio(cliente, lista);
+  }
+
+  try {
+    const listaGlobal = await leerLista<PedidoCliente>("agilk-pedidos-solicitados-global");
+    const gIndex = listaGlobal.findIndex((p) => p.id === pedidoId);
+    if (gIndex !== -1) {
+      listaGlobal[gIndex] = { ...listaGlobal[gIndex], ...cambios };
+      await guardarLista("agilk-pedidos-solicitados-global", listaGlobal);
+    }
+  } catch (e) {
+    console.warn("Aviso al actualizar pedido global:", e);
+  }
+
+  return true;
 }
 
 export async function eliminarPedidoComercio(cliente: string, pedidoId: string): Promise<boolean> {
@@ -1754,12 +1870,20 @@ export async function obtenerDatosDashboard(): Promise<DashboardMetricsData> {
       });
     }
 
+    const totalMinU = entregas.reduce((acc, cur) => acc + (cur.duracionMin || 0), 0);
+    const promMinU = entregas.length > 0 ? Math.round(totalMinU / entregas.length) : 0;
+    const entregasPorHora = horasU > 0 ? Number((entregas.length / horasU).toFixed(2)) : 0;
+    const scoreBase = entregasPorHora > 0 ? Math.min(100, Math.round(entregasPorHora * 30 + (promMinU > 0 && promMinU < 45 ? (45 - promMinU) : 10))) : 0;
+
     horasPorMensajero.push({
       usuario: u,
       nombre: nombreCompleto,
       horas: Number(horasU.toFixed(1)),
       entregas: entregas.length,
       monto: Math.round(montoU),
+      promedioMinPorEntrega: promMinU,
+      entregasPorHora,
+      rendimientoScore: scoreBase,
     });
   }
 
@@ -1793,24 +1917,29 @@ export async function obtenerDatosDashboard(): Promise<DashboardMetricsData> {
     })
     .sort((a, b) => b.horas - a.horas);
 
-  // Agrupar entregas por día (últimos 7 días con formato amigable)
-  const mapDias: Record<string, { entregas: number; totalMin: number }> = {};
+  // Agrupar entregas por día (hasta 30 días para filtros de 7, 14 y 30 días)
+  const mapDias: Record<string, { entregas: number; totalMin: number; efectivo: number; datafono: number; transferencia: number }> = {};
   const hoy = new Date();
-  for (let i = 6; i >= 0; i--) {
+  for (let i = 29; i >= 0; i--) {
     const d = new Date(hoy);
     d.setDate(d.getDate() - i);
     const key = d.toISOString().slice(0, 10);
-    mapDias[key] = { entregas: 0, totalMin: 0 };
+    mapDias[key] = { entregas: 0, totalMin: 0, efectivo: 0, datafono: 0, transferencia: 0 };
   }
 
   for (const item of entregasTotales) {
     const fechaIso = item.entrega.fecha ? item.entrega.fecha.slice(0, 10) : "";
     if (fechaIso) {
       if (!mapDias[fechaIso]) {
-        mapDias[fechaIso] = { entregas: 0, totalMin: 0 };
+        mapDias[fechaIso] = { entregas: 0, totalMin: 0, efectivo: 0, datafono: 0, transferencia: 0 };
       }
       mapDias[fechaIso].entregas += 1;
       mapDias[fechaIso].totalMin += item.entrega.duracionMin || 0;
+      const metodo = (item.entrega.metodoPago || "").toLowerCase();
+      if (metodo.includes("efectivo")) mapDias[fechaIso].efectivo += 1;
+      else if (metodo.includes("datafono")) mapDias[fechaIso].datafono += 1;
+      else if (metodo.includes("transferencia")) mapDias[fechaIso].transferencia += 1;
+      else mapDias[fechaIso].efectivo += 1;
     }
   }
 
@@ -1834,13 +1963,21 @@ export async function obtenerDatosDashboard(): Promise<DashboardMetricsData> {
         diaSemana: diaSem,
         entregas: d.entregas,
         duracionPromedio: d.entregas > 0 ? Math.round(d.totalMin / d.entregas) : 0,
+        pedidosTotales: d.entregas,
+        efectivoCount: d.efectivo,
+        datafonoCount: d.datafono,
+        transferenciaCount: d.transferencia,
       };
     });
 
   const totalHoras = horasPorMensajero.reduce((acc, cur) => acc + cur.horas, 0);
+  const totalEntregas = entregasTotales.length;
+  const promedioEntregasPorMensajero = usuarios.length > 0 ? Number((totalEntregas / usuarios.length).toFixed(1)) : 0;
+  const promedioHorasPorMensajero = usuarios.length > 0 ? Number((totalHoras / usuarios.length).toFixed(1)) : 0;
+  const promedioEntregasPorHoraGeneral = totalHoras > 0 ? Number((totalEntregas / totalHoras).toFixed(2)) : 0;
 
   return {
-    totalEntregas: entregasTotales.length,
+    totalEntregas,
     totalHoras: Number(totalHoras.toFixed(1)),
     totalMonto: Math.round(totalMonto),
     totalMensajeros: usuarios.length,
@@ -1853,6 +1990,9 @@ export async function obtenerDatosDashboard(): Promise<DashboardMetricsData> {
     todasEntregas,
     listaMensajeros,
     listaClientes,
+    promedioEntregasPorMensajero,
+    promedioHorasPorMensajero,
+    promedioEntregasPorHoraGeneral,
   };
 }
 

@@ -27,9 +27,10 @@ import {
   Sparkles,
   CreditCard,
   Banknote,
-  Smartphone
+  Smartphone,
+  Navigation,
 } from "lucide-react";
-import { PedidoCliente, TurnoActivoState, Cliente, UserProfile, TurnoRegistro } from "../types";
+import { PedidoCliente, TurnoActivoState, Cliente, UserProfile, TurnoRegistro, UbicacionCoords } from "../types";
 import {
   TOKENS,
   Logo,
@@ -53,9 +54,11 @@ import {
   eliminarPedidoComercio,
   suscribirListaAppData,
   suscribirTurnosActivosTodos,
+  suscribirUbicacion,
   leerPerfil,
   leerMensajerosDeComercio,
 } from "../services/storage";
+import { LiveGPSMap } from "./LiveGPSMap";
 import { jsPDF } from "jspdf";
 
 interface ClienteViewProps {
@@ -110,6 +113,19 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
   // Modal de Fotos
   const [fotoModal, setFotoModal] = useState<{ url: string; titulo: string } | null>(null);
 
+  // Estados para visualización de ruta GPS en vivo
+  const [pedidoRutaActiva, setPedidoRutaActiva] = useState<{
+    pedido: PedidoCliente;
+    coords: UbicacionCoords | null;
+    mensajeroNombre?: string;
+  } | null>(null);
+  const [mensajeroGpsModal, setMensajeroGpsModal] = useState<{
+    usuario: string;
+    nombre: string;
+    coords: UbicacionCoords | null;
+  } | null>(null);
+  const [ubicacionesMensajeros, setUbicacionesMensajeros] = useState<Record<string, UbicacionCoords>>({});
+
   // Mensaje de éxito temporal
   const [toastExito, setToastExito] = useState<string | null>(null);
 
@@ -163,22 +179,35 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
       }
     );
 
-    // Suscripción a turnos activos
+    // Suscripción a turnos activos y ubicaciones en tiempo real
+    const unsubsUbicaciones: (() => void)[] = [];
+
     const unsubTurnos = suscribirTurnosActivosTodos((listaTurnos) => {
       setTurnosActivos(listaTurnos);
-      // Cargar perfiles de los mensajeros activos
-      listaTurnos.forEach(({ usuario }) => {
+      listaTurnos.forEach(({ usuario, turno }) => {
+        if (turno.coords) {
+          setUbicacionesMensajeros((prev) => ({ ...prev, [usuario]: turno.coords! }));
+        }
         leerPerfil(usuario).then((p) => {
           if (p) {
             setPerfilesMensajeros((prev) => ({ ...prev, [usuario]: p }));
           }
         });
+
+        // Suscribirse activamente a la geolocalización del mensajero (actualizada cada 30s)
+        const unsubUbi = suscribirUbicacion(usuario, (coordsActualizadas) => {
+          if (coordsActualizadas) {
+            setUbicacionesMensajeros((prev) => ({ ...prev, [usuario]: coordsActualizadas }));
+          }
+        });
+        unsubsUbicaciones.push(unsubUbi);
       });
     });
 
     return () => {
       unsubPedidos();
       unsubTurnos();
+      unsubsUbicaciones.forEach((u) => u());
     };
   }, [clienteActual]);
 
@@ -980,8 +1009,32 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
                         </div>
                       </div>
 
-                      {/* Botones de Contacto Directo */}
+                      {/* Botones de Contacto Directo y GPS */}
                       <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
+                        {/* Botón de Ver GPS en Vivo */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const c = ubicacionesMensajeros[m.usuario] || m.turnoActivo?.coords || null;
+                            setMensajeroGpsModal({
+                              usuario: m.usuario,
+                              nombre: nombreCompleto,
+                              coords: c,
+                            });
+                          }}
+                          title={`Ver ubicación GPS en tiempo real de ${nombreCompleto}`}
+                          style={{
+                            ...iconBtn,
+                            width: 30,
+                            height: 30,
+                            background: "#EFF6FF",
+                            color: TOKENS.blue,
+                            border: `1px solid #BFDBFE`,
+                          }}
+                        >
+                          <Navigation size={13} />
+                        </button>
+
                         {m.telefono && (
                           <a
                             href={`tel:${m.telefono}`}
@@ -1460,9 +1513,42 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
                       marginTop: 4,
                       paddingTop: 6,
                       borderTop: `1px solid ${TOKENS.line}`,
+                      flexWrap: "wrap",
+                      gap: 6,
                     }}
                   >
-                    <div style={{ display: "flex", gap: 6 }}>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                      {/* Visualizar Ruta GPS en Vivo */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const mensajero = p.mensajeroAsignado || mensajeroEnSede?.usuario;
+                          const c = (mensajero && ubicacionesMensajeros[mensajero]) || (mensajeroEnSede?.turno?.coords) || null;
+                          setPedidoRutaActiva({
+                            pedido: p,
+                            coords: c,
+                            mensajeroNombre: mensajero,
+                          });
+                        }}
+                        title="Visualizar ruta y posición GPS del mensajero en tiempo real"
+                        style={{
+                          background: "#EFF6FF",
+                          border: "1px solid #BFDBFE",
+                          borderRadius: 6,
+                          padding: "3px 8px",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          color: "#2563EB",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 4,
+                        }}
+                      >
+                        <Navigation size={11} className="text-blue-600 animate-pulse" />
+                        <span>Ver Ruta GPS</span>
+                      </button>
+
                       {/* Enlace a Google Maps */}
                       <a
                         href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.destino)}`}
@@ -1927,6 +2013,218 @@ export function ClienteView({ clienteNombre, onLogout }: ClienteViewProps) {
                   style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }}
                 />
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Visualización de Ruta GPS en Vivo del Pedido */}
+        {pedidoRutaActiva && (
+          <div
+            id="modal-ruta-gps-pedido"
+            style={{
+              position: "fixed",
+              top: 0,
+              left: 0,
+              width: "100vw",
+              height: "100vh",
+              background: "rgba(15, 23, 42, 0.8)",
+              backdropFilter: "blur(4px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 10000,
+              padding: 16,
+            }}
+          >
+            <div
+              style={{
+                background: "#fff",
+                borderRadius: 18,
+                padding: 18,
+                maxWidth: 580,
+                width: "100%",
+                maxHeight: "90vh",
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+                boxShadow: "0 25px 50px -12px rgba(0,0,0,0.4)",
+                border: "1px solid #E2E8F0",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 12,
+                      background: "#EFF6FF",
+                      color: "#2563EB",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Navigation size={20} className="animate-pulse" />
+                  </div>
+                  <div>
+                    <h4 style={{ fontSize: 16, fontWeight: 800, color: TOKENS.ink, margin: 0 }}>
+                      Ruta GPS en Tiempo Real
+                    </h4>
+                    <span style={{ fontSize: 11, color: TOKENS.muted }}>
+                      Ubicación satelital del mensajero actualizada cada 30 segundos
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPedidoRutaActiva(null)}
+                  style={{ ...iconBtn, background: TOKENS.paper }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Ficha descriptiva de la entrega */}
+              <div
+                style={{
+                  background: "#F8FAFC",
+                  borderRadius: 12,
+                  padding: 12,
+                  border: `1px solid ${TOKENS.line}`,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  fontSize: 12,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
+                  <span style={{ color: TOKENS.ink, fontWeight: 700 }}>
+                    Destino: <span style={{ fontWeight: 500 }}>{pedidoRutaActiva.pedido.destino}</span>
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: pedidoRutaActiva.pedido.estado === "entregado" ? "#DCFCE7" : "#FEF3C7",
+                      color: pedidoRutaActiva.pedido.estado === "entregado" ? "#16A34A" : "#D97706",
+                    }}
+                  >
+                    {pedidoRutaActiva.pedido.estado === "entregado" ? "Entregado" : "En Camino / En Ruta"}
+                  </span>
+                </div>
+
+                {pedidoRutaActiva.mensajeroNombre && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, color: TOKENS.ink }}>
+                    <Bike size={14} color={TOKENS.blue} />
+                    <span>
+                      Mensajero a cargo: <strong>@{pedidoRutaActiva.mensajeroNombre}</strong>
+                    </span>
+                  </div>
+                )}
+                {pedidoRutaActiva.pedido.destinatarioTelefono && (
+                  <div style={{ fontSize: 11, color: TOKENS.muted }}>
+                    Contacto destinatario: {pedidoRutaActiva.pedido.destinatarioTelefono}
+                  </div>
+                )}
+              </div>
+
+              {/* Mapa de la ruta con destino */}
+              <LiveGPSMap
+                coords={
+                  (pedidoRutaActiva.mensajeroNombre && ubicacionesMensajeros[pedidoRutaActiva.mensajeroNombre]) ||
+                  (mensajeroEnSede?.usuario && ubicacionesMensajeros[mensajeroEnSede.usuario]) ||
+                  pedidoRutaActiva.coords ||
+                  null
+                }
+                usuario={pedidoRutaActiva.mensajeroNombre || "Mensajero"}
+                destino={pedidoRutaActiva.pedido.destino}
+                altura={320}
+                zoom={15}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Modal: Ubicación GPS en Vivo del Mensajero */}
+        {mensajeroGpsModal && (
+          <div
+            id="modal-gps-mensajero"
+            style={{
+              position: "fixed",
+              top: 0,
+              left: 0,
+              width: "100vw",
+              height: "100vh",
+              background: "rgba(15, 23, 42, 0.8)",
+              backdropFilter: "blur(4px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 10000,
+              padding: 16,
+            }}
+          >
+            <div
+              style={{
+                background: "#fff",
+                borderRadius: 18,
+                padding: 18,
+                maxWidth: 560,
+                width: "100%",
+                maxHeight: "90vh",
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+                boxShadow: "0 25px 50px -12px rgba(0,0,0,0.4)",
+                border: "1px solid #E2E8F0",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <div
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: 12,
+                      background: "#EFF6FF",
+                      color: "#2563EB",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Navigation size={20} className="animate-pulse" />
+                  </div>
+                  <div>
+                    <h4 style={{ fontSize: 16, fontWeight: 800, color: TOKENS.ink, margin: 0 }}>
+                      Ubicación en Vivo · {mensajeroGpsModal.nombre}
+                    </h4>
+                    <span style={{ fontSize: 11, color: TOKENS.muted }}>
+                      GPS satelital transmitiendo cada 30 segundos
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMensajeroGpsModal(null)}
+                  style={{ ...iconBtn, background: TOKENS.paper }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Mapa GPS en vivo */}
+              <LiveGPSMap
+                coords={ubicacionesMensajeros[mensajeroGpsModal.usuario] || mensajeroGpsModal.coords}
+                usuario={mensajeroGpsModal.nombre}
+                altura={320}
+                zoom={15}
+              />
             </div>
           </div>
         )}

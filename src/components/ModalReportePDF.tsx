@@ -21,6 +21,7 @@ import {
 } from "../services/storage";
 import {
   DatosReporteMensajero,
+  ClienteResumenReporte,
   descargarReportePDF,
   generarDocumentoPDF,
 } from "../services/pdfReport";
@@ -120,16 +121,7 @@ export const ModalReportePDF: React.FC<Props> = ({
         }
 
         // Agrupación por cliente
-        const mapaClientes: Record<
-          string,
-          {
-            cliente: string;
-            tarifa: number;
-            horas: number;
-            monto: number;
-            turnosCount: number;
-          }
-        > = {};
+        const mapaClientes: Record<string, ClienteResumenReporte> = {};
 
         let totalHoras = 0;
         let totalMonto = 0;
@@ -159,10 +151,12 @@ export const ModalReportePDF: React.FC<Props> = ({
           if (!mapaClientes[t.cliente]) {
             mapaClientes[t.cliente] = {
               cliente: t.cliente,
+              direccion: clientes[t.cliente]?.direccion,
               tarifa,
               horas: 0,
               monto: 0,
               turnosCount: 0,
+              pedidosEntregados: 0,
             };
           }
           mapaClientes[t.cliente].horas += horas;
@@ -189,6 +183,34 @@ export const ModalReportePDF: React.FC<Props> = ({
           metodoPago: e.metodoPago || "N/A",
           duracionMin: e.duracionMin || 0,
         }));
+
+        // Contabilizar pedidos entregados por cada punto / cliente
+        const entregasCountPorCliente: Record<string, number> = {};
+        entregasDetalladas.forEach((e) => {
+          const cliKey = (e.cliente || "Directo").trim();
+          entregasCountPorCliente[cliKey] = (entregasCountPorCliente[cliKey] || 0) + 1;
+        });
+
+        // Asignar pedidosEntregados al mapa de clientes
+        Object.keys(mapaClientes).forEach((cliKey) => {
+          mapaClientes[cliKey].pedidosEntregados = entregasCountPorCliente[cliKey] || 0;
+          mapaClientes[cliKey].direccion = clientes[cliKey]?.direccion;
+        });
+
+        // Si hubo entregas en un punto donde no se registraron turnos formales
+        Object.keys(entregasCountPorCliente).forEach((cliKey) => {
+          if (!mapaClientes[cliKey]) {
+            mapaClientes[cliKey] = {
+              cliente: cliKey,
+              direccion: clientes[cliKey]?.direccion,
+              tarifa: clientes[cliKey]?.tarifaHora || 0,
+              horas: 0,
+              monto: 0,
+              turnosCount: 0,
+              pedidosEntregados: entregasCountPorCliente[cliKey],
+            };
+          }
+        });
 
         const totalEntregas = entregasDetalladas.length;
         const totalMinEntregas = entregasDetalladas.reduce(
@@ -499,89 +521,94 @@ export const ModalReportePDF: React.FC<Props> = ({
 
               {/* 4 Indicadores Clave en Cuadrícula */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-100">
-                  <span className="text-[11px] font-bold text-blue-800 uppercase block">
-                    Horas Totales
+                <div className="p-3 rounded-xl bg-emerald-50/70 border-2 border-emerald-300">
+                  <span className="text-[11px] font-black text-emerald-800 uppercase block">
+                    Cantidad a Pagar
+                  </span>
+                  <span className="text-xl font-black font-['Space_Grotesk'] text-emerald-700 mt-1 block">
+                    {moneda(datosReporte.totalMonto)}
+                  </span>
+                  <span className="text-[10.5px] text-emerald-600 font-semibold">
+                    COP acumulado
+                  </span>
+                </div>
+
+                <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200">
+                  <span className="text-[11px] font-black text-blue-800 uppercase block">
+                    Puntos Trabajados
                   </span>
                   <span className="text-xl font-bold font-['Space_Grotesk'] text-[#123E8F] mt-1 block">
-                    {datosReporte.totalHoras.toFixed(1)} h
+                    {datosReporte.clientes.length} puntos
                   </span>
                   <span className="text-[10.5px] text-blue-600">
-                    {datosReporte.turnos.length} turnos
+                    Sedes laboradas
+                  </span>
+                </div>
+
+                <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                  <span className="text-[11px] font-black text-amber-800 uppercase block">
+                    Pedidos Entregados
+                  </span>
+                  <span className="text-xl font-bold font-['Space_Grotesk'] text-amber-700 mt-1 block">
+                    {datosReporte.totalEntregas}
+                  </span>
+                  <span className="text-[10.5px] text-amber-600">
+                    Despachos completados
                   </span>
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="text-[11px] font-bold text-slate-600 uppercase block">
-                    Entregas
+                  <span className="text-[11px] font-black text-slate-700 uppercase block">
+                    Horas Laboradas
                   </span>
                   <span className="text-xl font-bold font-['Space_Grotesk'] text-slate-800 mt-1 block">
-                    {datosReporte.totalEntregas}
+                    {datosReporte.totalHoras.toFixed(1)} h
                   </span>
                   <span className="text-[10.5px] text-slate-500">
-                    Despachos hechos
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-100">
-                  <span className="text-[11px] font-bold text-amber-800 uppercase block">
-                    Tiempo Promedio
-                  </span>
-                  <span className="text-xl font-bold font-['Space_Grotesk'] text-amber-700 mt-1 block">
-                    {datosReporte.promedioMinPorEntrega} min
-                  </span>
-                  <span className="text-[10.5px] text-amber-600">
-                    Por entrega
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-100">
-                  <span className="text-[11px] font-bold text-emerald-800 uppercase block">
-                    Total a Liquidar
-                  </span>
-                  <span className="text-xl font-bold font-['Space_Grotesk'] text-emerald-700 mt-1 block">
-                    {moneda(datosReporte.totalMonto)}
-                  </span>
-                  <span className="text-[10.5px] text-emerald-600">
-                    COP acumulado
+                    {datosReporte.turnos.length} turnos
                   </span>
                 </div>
               </div>
 
-              {/* Tabla 1: Resumen por Cliente */}
+              {/* Tabla 1: Resumen por Puntos Trabajados & Liquidación */}
               <div>
                 <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide mb-2 flex items-center gap-1.5">
                   <Building2 size={14} className="text-[#123E8F]" />
-                  1. Resumen por Cliente Trabajado
+                  1. Puntos en los que Trabajó, Pedidos Entregados y Liquidación
                 </h4>
                 <div className="border border-slate-200 rounded-xl overflow-hidden">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead className="bg-[#123E8F] text-white">
                       <tr>
-                        <th className="py-2 px-3 font-semibold">Cliente</th>
-                        <th className="py-2 px-3 font-semibold">Tarifa/Hora</th>
-                        <th className="py-2 px-3 font-semibold text-center">Turnos</th>
-                        <th className="py-2 px-3 font-semibold text-center">Horas</th>
-                        <th className="py-2 px-3 font-semibold text-right">Subtotal</th>
+                        <th className="py-2.5 px-3 font-semibold">Punto / Sede / Comercio</th>
+                        <th className="py-2.5 px-3 font-semibold text-center">Pedidos Entregados</th>
+                        <th className="py-2.5 px-3 font-semibold text-center">Tarifa/Hora</th>
+                        <th className="py-2.5 px-3 font-semibold text-center">Horas</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Cantidad a Pagar</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {datosReporte.clientes.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="py-4 text-center text-slate-400">
-                            No hay turnos registrados en este período.
+                            No hay registros de puntos o turnos en este período.
                           </td>
                         </tr>
                       ) : (
                         datosReporte.clientes.map((c, i) => (
                           <tr key={i} className={i % 2 === 0 ? "bg-white" : "bg-slate-50/70"}>
-                            <td className="py-2 px-3 font-bold text-slate-800">{c.cliente}</td>
-                            <td className="py-2 px-3 text-slate-600">{moneda(c.tarifa)}/h</td>
-                            <td className="py-2 px-3 text-center text-slate-600">{c.turnosCount}</td>
-                            <td className="py-2 px-3 text-center font-semibold text-slate-700">
+                            <td className="py-2.5 px-3 font-bold text-slate-800">
+                              <div>{c.cliente}</div>
+                              {c.direccion && <div className="text-[10px] text-slate-400 font-normal">{c.direccion}</div>}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-bold text-amber-700">
+                              {c.pedidosEntregados || 0} pedidos
+                            </td>
+                            <td className="py-2.5 px-3 text-center text-slate-600">{moneda(c.tarifa)}/h</td>
+                            <td className="py-2.5 px-3 text-center font-semibold text-slate-700">
                               {c.horas.toFixed(1)} h
                             </td>
-                            <td className="py-2 px-3 text-right font-bold text-[#123E8F]">
+                            <td className="py-2.5 px-3 text-right font-bold text-emerald-700 text-sm">
                               {moneda(c.monto)} COP
                             </td>
                           </tr>
@@ -589,15 +616,19 @@ export const ModalReportePDF: React.FC<Props> = ({
                       )}
                     </tbody>
                     {datosReporte.clientes.length > 0 && (
-                      <tfoot className="bg-blue-50/80 border-t-2 border-blue-200 font-bold text-[#0A2861]">
+                      <tfoot className="bg-emerald-50/80 border-t-2 border-emerald-200 font-bold text-[#0A2861]">
                         <tr>
-                          <td colSpan={3} className="py-2.5 px-3">
-                            TOTAL GENERAL A LIQUIDAR
+                          <td className="py-2.5 px-3">
+                            TOTAL GENERAL ({datosReporte.clientes.length} puntos)
                           </td>
+                          <td className="py-2.5 px-3 text-center text-amber-800">
+                            {datosReporte.totalEntregas} pedidos
+                          </td>
+                          <td className="py-2.5 px-3 text-center">-</td>
                           <td className="py-2.5 px-3 text-center">
                             {datosReporte.totalHoras.toFixed(1)} h
                           </td>
-                          <td className="py-2.5 px-3 text-right text-sm text-emerald-700">
+                          <td className="py-2.5 px-3 text-right text-base font-black text-emerald-700">
                             {moneda(datosReporte.totalMonto)} COP
                           </td>
                         </tr>
