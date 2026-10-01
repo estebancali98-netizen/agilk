@@ -12,12 +12,18 @@ import {
   Printer,
   Sparkles,
   AlertCircle,
+  Package,
+  DollarSign,
+  Check,
+  Percent,
 } from "lucide-react";
 import { UserProfile, Cliente, TurnoRegistro, EntregaRegistro } from "../types";
 import { TOKENS, moneda } from "./Common";
 import {
   leerPerfil,
   leerLista,
+  leerClientes,
+  guardarClientes,
 } from "../services/storage";
 import {
   DatosReporteMensajero,
@@ -37,22 +43,93 @@ interface MensajeroOption {
 interface Props {
   abierto: boolean;
   onCerrar: () => void;
-  mensajeros: MensajeroOption[];
+  mensajeros?: MensajeroOption[];
   mensajeroInicial?: string;
-  clientes: Record<string, Cliente>;
+  clientes?: Record<string, Cliente>;
   fechaInicioInicial?: string;
   fechaFinInicial?: string;
+  onSeleccionarMensajero?: (usuario: string) => void;
+}
+
+/**
+ * Busca la tarifa horaria de un cliente de forma tolerante (exacta o insensible a mayúsculas/espacios),
+ * dando prioridad a las tarifas editadas manualmente por el administrador en la sesión actual.
+ */
+function resolverTarifa(
+  diccionario: Record<string, Cliente | any>,
+  tarifasManuales: Record<string, number>,
+  nombreCliente: string
+): number {
+  if (!nombreCliente) return 0;
+
+  // 1. Prioridad: tarifa editada manualmente en la sesión
+  if (tarifasManuales && typeof tarifasManuales[nombreCliente] === "number" && tarifasManuales[nombreCliente] > 0) {
+    return tarifasManuales[nombreCliente];
+  }
+  const normalizado = nombreCliente.trim().toLowerCase();
+  for (const [k, v] of Object.entries(tarifasManuales || {})) {
+    if (k.trim().toLowerCase() === normalizado && typeof v === "number" && v > 0) {
+      return v;
+    }
+  }
+
+  function parsearNumero(v: any): number {
+    if (typeof v === "number" && !isNaN(v) && v > 0) return v;
+    if (typeof v === "string") {
+      const limpio = Number(v.replace(/[^0-9.]/g, ""));
+      if (!isNaN(limpio) && limpio > 0) return limpio;
+    }
+    return 0;
+  }
+
+  // 2. Coincidencia directa en diccionario de clientes
+  const directo = diccionario[nombreCliente];
+  if (directo) {
+    if (typeof directo === "number" || typeof directo === "string") {
+      const p = parsearNumero(directo);
+      if (p > 0) return p;
+    }
+    const val =
+      parsearNumero(directo.tarifaHora) ||
+      parsearNumero(directo.tarifa) ||
+      parsearNumero(directo.valorHora) ||
+      parsearNumero(directo.precioHora);
+    if (val > 0) return val;
+  }
+
+  // 3. Coincidencia insensible a mayúsculas o espacios
+  for (const [k, v] of Object.entries(diccionario || {})) {
+    if (k.trim().toLowerCase() === normalizado) {
+      if (typeof v === "number" || typeof v === "string") {
+        const p = parsearNumero(v);
+        if (p > 0) return p;
+      }
+      const val =
+        parsearNumero((v as any)?.tarifaHora) ||
+        parsearNumero((v as any)?.tarifa) ||
+        parsearNumero((v as any)?.valorHora) ||
+        parsearNumero((v as any)?.precioHora);
+      if (val > 0) return val;
+    }
+  }
+
+  return 0;
 }
 
 export const ModalReportePDF: React.FC<Props> = ({
   abierto,
   onCerrar,
-  mensajeros,
+  mensajeros = [],
   mensajeroInicial,
-  clientes,
+  clientes = {},
   fechaInicioInicial,
   fechaFinInicial,
+  onSeleccionarMensajero,
 }) => {
+  const [listaMensajeros, setListaMensajeros] = useState<MensajeroOption[]>(mensajeros);
+  const [diccionarioClientes, setDiccionarioClientes] = useState<Record<string, Cliente>>(clientes);
+  const [tarifasEditadas, setTarifasEditadas] = useState<Record<string, number>>({});
+  const [mensajeTarifaGuardada, setMensajeTarifaGuardada] = useState<string | null>(null);
   const [usuarioSeleccionado, setUsuarioSeleccionado] = useState<string>(
     mensajeroInicial || (mensajeros[0]?.usuario ?? "")
   );
@@ -63,18 +140,130 @@ export const ModalReportePDF: React.FC<Props> = ({
   const [datosReporte, setDatosReporte] = useState<DatosReporteMensajero | null>(null);
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
-  // Sincronizar selección inicial y fechas cuando el modal abre o cambian props
+  // Sincronizar catálogo de mensajeros y clientes desde Firebase / localStorage para garantizar que nunca esté vacío
   useEffect(() => {
-    if (mensajeroInicial) {
-      setUsuarioSeleccionado(mensajeroInicial);
-    } else if (mensajeros.length > 0 && !usuarioSeleccionado) {
-      setUsuarioSeleccionado(mensajeros[0].usuario);
-    }
-    if (fechaInicioInicial !== undefined) setFechaInicio(fechaInicioInicial);
-    if (fechaFinInicial !== undefined) setFechaFin(fechaFinInicial);
-  }, [mensajeroInicial, mensajeros, fechaInicioInicial, fechaFinInicial]);
+    if (!abierto) return;
 
-  // Cargar datos cuando cambia el mensajero o las fechas
+    let activo = true;
+
+    async function cargarCatalogosCompletos() {
+      try {
+        const [usuariosKeys, clientesObj] = await Promise.all([
+          leerLista<string>("agilk-mensajeros"),
+          leerClientes(),
+        ]);
+        if (!activo) return;
+
+        if (clientesObj && Object.keys(clientesObj).length > 0) {
+          setDiccionarioClientes((prev) => ({ ...clientesObj, ...prev }));
+        }
+
+        if (usuariosKeys && usuariosKeys.length > 0) {
+          const perfiles = await Promise.all(
+            usuariosKeys.map(async (u) => {
+              const p = await leerPerfil(u);
+              return {
+                usuario: u,
+                nombres: p?.nombres,
+                apellidos: p?.apellidos,
+                cedula: p?.cedula,
+                telefono: p?.telefono,
+              };
+            })
+          );
+          if (activo) {
+            setListaMensajeros((prev) => {
+              // Combinar asegurando que no se dupliquen
+              const map = new Map<string, MensajeroOption>();
+              prev.forEach((m) => map.set(m.usuario, m));
+              perfiles.forEach((m) => map.set(m.usuario, m));
+              return Array.from(map.values());
+            });
+
+            // Si aún no hay usuario seleccionado, elegir el inicial o el primero
+            setUsuarioSeleccionado((cur) => cur || mensajeroInicial || perfiles[0]?.usuario || "");
+          }
+        }
+      } catch (err) {
+        console.warn("Aviso al sincronizar catálogos para reporte PDF:", err);
+      }
+    }
+
+    cargarCatalogosCompletos();
+
+    return () => {
+      activo = false;
+    };
+  }, [abierto]);
+
+  // Actualizar lista local si la prop mensajeros cambia
+  useEffect(() => {
+    if (mensajeros && mensajeros.length > 0) {
+      setListaMensajeros((prev) => {
+        const map = new Map<string, MensajeroOption>();
+        prev.forEach((m) => map.set(m.usuario, m));
+        mensajeros.forEach((m) => map.set(m.usuario, m));
+        return Array.from(map.values());
+      });
+    }
+  }, [mensajeros]);
+
+  // Actualizar clientes locales si la prop cambia
+  useEffect(() => {
+    if (clientes && Object.keys(clientes).length > 0) {
+      setDiccionarioClientes((prev) => ({ ...prev, ...clientes }));
+    }
+  }, [clientes]);
+
+  // Sincronizar selección inicial SÓLO cuando el modal pasa de cerrado a abierto o cambia el mensajero inicial
+  const prevAbiertoRef = React.useRef(abierto);
+  useEffect(() => {
+    const acabaDeAbrir = abierto && !prevAbiertoRef.current;
+    prevAbiertoRef.current = abierto;
+
+    if (acabaDeAbrir || (abierto && mensajeroInicial && mensajeroInicial !== usuarioSeleccionado)) {
+      const inicial = mensajeroInicial || listaMensajeros[0]?.usuario || mensajeros[0]?.usuario || "";
+      if (inicial) {
+        setUsuarioSeleccionado(inicial);
+      }
+      if (fechaInicioInicial !== undefined) setFechaInicio(fechaInicioInicial);
+      if (fechaFinInicial !== undefined) setFechaFin(fechaFinInicial);
+    }
+  }, [abierto, mensajeroInicial, fechaInicioInicial, fechaFinInicial]);
+
+  // Modificar o asignar tarifa a un cliente en tiempo real y persistirla
+  async function handleCambiarTarifaCliente(nombreCliente: string, nuevaTarifa: number) {
+    const tarifaValida = Math.max(0, nuevaTarifa);
+    setTarifasEditadas((prev) => ({
+      ...prev,
+      [nombreCliente]: tarifaValida,
+    }));
+
+    if (tarifaValida > 0) {
+      try {
+        const clientesActuales = await leerClientes();
+        const clienteExistente = clientesActuales[nombreCliente] || {};
+        clientesActuales[nombreCliente] = {
+          ...clienteExistente,
+          tarifaHora: tarifaValida,
+        };
+        await guardarClientes(clientesActuales);
+        setDiccionarioClientes((prev) => ({
+          ...prev,
+          [nombreCliente]: {
+            ...prev[nombreCliente],
+            tarifaHora: tarifaValida,
+          },
+        }));
+        setMensajeTarifaGuardada(`Tarifa de ${nombreCliente} actualizada a ${moneda(tarifaValida)}/h`);
+        setTimeout(() => setMensajeTarifaGuardada(null), 4000);
+      } catch (err) {
+        console.warn("Aviso al auto-guardar tarifa de cliente:", err);
+      }
+    }
+  }
+
+  // Cargar datos cuando cambia el mensajero seleccionado, las fechas o las tarifas editadas
   useEffect(() => {
     if (!abierto || !usuarioSeleccionado) return;
 
@@ -85,34 +274,51 @@ export const ModalReportePDF: React.FC<Props> = ({
       setErrorCarga(null);
 
       try {
-        const [perfil, turnosRaw, entregasRaw] = await Promise.all([
+        const [perfil, turnosRaw, entregasRaw, clientesFrescos] = await Promise.all([
           leerPerfil(usuarioSeleccionado),
           leerLista<TurnoRegistro>(`agilk-turnos:${usuarioSeleccionado}`),
           leerLista<EntregaRegistro>(`agilk-entregas:${usuarioSeleccionado}`),
+          leerClientes(),
         ]);
 
         if (cancelado) return;
+
+        // Diccionario consolidado de clientes con tarifas
+        const dictClientes: Record<string, Cliente> = {
+          ...(clientesFrescos || {}),
+          ...(clientes || {}),
+          ...diccionarioClientes,
+        };
 
         // Filtrar turnos por fecha si aplica
         let turnosFiltrados = turnosRaw || [];
         if (fechaInicio) {
           const tInicio = new Date(`${fechaInicio}T00:00:00`).getTime();
-          turnosFiltrados = turnosFiltrados.filter((t) => t.inicio >= tInicio);
+          turnosFiltrados = turnosFiltrados.filter((t) => {
+            const ts = t.inicio || (t as any).inicioTs || (t.fecha ? new Date(`${t.fecha}T12:00:00`).getTime() : 0) || t.fin || 0;
+            return ts >= tInicio;
+          });
         }
         if (fechaFin) {
           const tFin = new Date(`${fechaFin}T23:59:59.999`).getTime();
-          turnosFiltrados = turnosFiltrados.filter((t) => t.inicio <= tFin);
+          turnosFiltrados = turnosFiltrados.filter((t) => {
+            const ts = t.inicio || (t as any).inicioTs || (t.fecha ? new Date(`${t.fecha}T12:00:00`).getTime() : 0) || t.fin || 0;
+            return ts <= tFin;
+          });
         }
 
         // Ordenar cronológicamente descendente
-        turnosFiltrados.sort((a, b) => b.inicio - a.inicio);
+        turnosFiltrados.sort((a, b) => {
+          const tsA = a.inicio || (a as any).inicioTs || (a.fecha ? new Date(`${a.fecha}T12:00:00`).getTime() : 0) || 0;
+          const tsB = b.inicio || (b as any).inicioTs || (b.fecha ? new Date(`${b.fecha}T12:00:00`).getTime() : 0) || 0;
+          return tsB - tsA;
+        });
 
         // Filtrar entregas por fecha si aplica
         let entregasFiltradas = entregasRaw || [];
         if (fechaInicio || fechaFin) {
           entregasFiltradas = entregasFiltradas.filter((e) => {
             if (!e.fecha) return true;
-            // e.fecha puede ser YYYY-MM-DD o timestamp
             const fechaE = e.fecha.slice(0, 10);
             if (fechaInicio && fechaE < fechaInicio) return false;
             if (fechaFin && fechaE > fechaFin) return false;
@@ -128,9 +334,11 @@ export const ModalReportePDF: React.FC<Props> = ({
 
         // Procesar turnos detallados
         const turnosDetallados = turnosFiltrados.map((t) => {
-          const dInicio = new Date(t.inicio);
-          const dFin = new Date(t.fin);
-          const fechaStr = dInicio.toISOString().split("T")[0];
+          const tInicio = t.inicio || (t as any).inicioTs || (t.fecha ? new Date(`${t.fecha}T08:00:00`).getTime() : Date.now());
+          const tFin = t.fin || (t as any).finTs || tInicio;
+          const dInicio = new Date(tInicio);
+          const dFin = new Date(tFin);
+          const fechaStr = t.fecha || dInicio.toISOString().split("T")[0];
           const inicioHora = dInicio.toLocaleTimeString("es-CO", {
             hour: "2-digit",
             minute: "2-digit",
@@ -140,18 +348,19 @@ export const ModalReportePDF: React.FC<Props> = ({
             minute: "2-digit",
           });
 
-          const duracionMin = t.duracionMin || Math.max(1, Math.round((t.fin - t.inicio) / 60000));
+          const duracionMin = t.duracionMin || Math.max(1, Math.round((tFin - tInicio) / 60000));
           const horas = duracionMin / 60;
-          const tarifa = clientes[t.cliente]?.tarifaHora || 0;
+          const clienteNombre = (t.cliente || "Directo").trim();
+          const tarifa = resolverTarifa(dictClientes, tarifasEditadas, clienteNombre);
           const subtotal = Math.round(horas * tarifa);
 
           totalHoras += horas;
           totalMonto += subtotal;
 
-          if (!mapaClientes[t.cliente]) {
-            mapaClientes[t.cliente] = {
-              cliente: t.cliente,
-              direccion: clientes[t.cliente]?.direccion,
+          if (!mapaClientes[clienteNombre]) {
+            mapaClientes[clienteNombre] = {
+              cliente: clienteNombre,
+              direccion: dictClientes[clienteNombre]?.direccion,
               tarifa,
               horas: 0,
               monto: 0,
@@ -159,13 +368,14 @@ export const ModalReportePDF: React.FC<Props> = ({
               pedidosEntregados: 0,
             };
           }
-          mapaClientes[t.cliente].horas += horas;
-          mapaClientes[t.cliente].monto += subtotal;
-          mapaClientes[t.cliente].turnosCount += 1;
+          mapaClientes[clienteNombre].horas += horas;
+          mapaClientes[clienteNombre].monto += subtotal;
+          mapaClientes[clienteNombre].turnosCount += 1;
+          mapaClientes[clienteNombre].tarifa = tarifa;
 
           return {
             fecha: fechaStr,
-            cliente: t.cliente,
+            cliente: clienteNombre,
             inicioHora,
             finHora,
             duracionMin,
@@ -178,7 +388,7 @@ export const ModalReportePDF: React.FC<Props> = ({
         // Entregas detalladas
         const entregasDetalladas = entregasFiltradas.map((e) => ({
           fecha: e.fecha ? e.fecha.slice(0, 10) : "-",
-          cliente: e.cliente || "Sin cliente",
+          cliente: (e.cliente || "Directo").trim(),
           destino: e.destino || "-",
           metodoPago: e.metodoPago || "N/A",
           duracionMin: e.duracionMin || 0,
@@ -194,16 +404,19 @@ export const ModalReportePDF: React.FC<Props> = ({
         // Asignar pedidosEntregados al mapa de clientes
         Object.keys(mapaClientes).forEach((cliKey) => {
           mapaClientes[cliKey].pedidosEntregados = entregasCountPorCliente[cliKey] || 0;
-          mapaClientes[cliKey].direccion = clientes[cliKey]?.direccion;
+          if (!mapaClientes[cliKey].direccion) {
+            mapaClientes[cliKey].direccion = dictClientes[cliKey]?.direccion;
+          }
         });
 
         // Si hubo entregas en un punto donde no se registraron turnos formales
         Object.keys(entregasCountPorCliente).forEach((cliKey) => {
           if (!mapaClientes[cliKey]) {
+            const tarifa = resolverTarifa(dictClientes, tarifasEditadas, cliKey);
             mapaClientes[cliKey] = {
               cliente: cliKey,
-              direccion: clientes[cliKey]?.direccion,
-              tarifa: clientes[cliKey]?.tarifaHora || 0,
+              direccion: dictClientes[cliKey]?.direccion,
+              tarifa,
               horas: 0,
               monto: 0,
               turnosCount: 0,
@@ -222,10 +435,10 @@ export const ModalReportePDF: React.FC<Props> = ({
 
         const infoReporte: DatosReporteMensajero = {
           usuario: usuarioSeleccionado,
-          nombres: perfil.nombres,
-          apellidos: perfil.apellidos,
-          cedula: perfil.cedula,
-          telefono: perfil.telefono,
+          nombres: perfil?.nombres,
+          apellidos: perfil?.apellidos,
+          cedula: perfil?.cedula,
+          telefono: perfil?.telefono,
           fechaInicio: fechaInicio || undefined,
           fechaFin: fechaFin || undefined,
           totalHoras,
@@ -254,12 +467,16 @@ export const ModalReportePDF: React.FC<Props> = ({
     return () => {
       cancelado = true;
     };
-  }, [abierto, usuarioSeleccionado, fechaInicio, fechaFin, clientes]);
+  }, [abierto, usuarioSeleccionado, fechaInicio, fechaFin, diccionarioClientes, tarifasEditadas]);
 
   if (!abierto) return null;
 
-  const mensajeroActual = mensajeros.find((m) => m.usuario === usuarioSeleccionado);
-  const nombreDisplay = mensajeroActual?.nombres
+  const mensajeroActual =
+    listaMensajeros.find((m) => m.usuario === usuarioSeleccionado) ||
+    mensajeros.find((m) => m.usuario === usuarioSeleccionado);
+  const nombreDisplay = datosReporte?.nombres
+    ? `${datosReporte.nombres} ${datosReporte.apellidos || ""}`.trim()
+    : mensajeroActual?.nombres
     ? `${mensajeroActual.nombres} ${mensajeroActual.apellidos || ""}`.trim()
     : `@${usuarioSeleccionado}`;
 
@@ -277,10 +494,26 @@ export const ModalReportePDF: React.FC<Props> = ({
 
   function handleImprimir() {
     if (!datosReporte) return;
-    const doc = generarDocumentoPDF(datosReporte);
-    doc.autoPrint();
-    const blobUrl = doc.output("bloburl");
-    window.open(blobUrl, "_blank");
+    try {
+      const doc = generarDocumentoPDF(datosReporte);
+      doc.autoPrint();
+      const blobUrl = String(doc.output("bloburl"));
+      const iframe = document.createElement("iframe");
+      iframe.style.display = "none";
+      iframe.src = blobUrl;
+      document.body.appendChild(iframe);
+      iframe.onload = () => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } catch {
+          // Fallback if cross-origin print fails
+          doc.save(`reporte-${datosReporte.usuario}.pdf`);
+        }
+      };
+    } catch {
+      handleDescargarPDF();
+    }
   }
 
   return (
@@ -300,10 +533,10 @@ export const ModalReportePDF: React.FC<Props> = ({
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-800 m-0">
-                Generar Reporte de Rendimiento en PDF
+                Generar Reporte de Rendimiento & Liquidación en PDF
               </h2>
               <p className="text-xs text-slate-500 m-0">
-                Selecciona el mensajero y el rango de fechas para liquidar o auditar
+                Selecciona el mensajero, audita horas, ajusta tarifas y discrimina todos los domicilios
               </p>
             </div>
           </div>
@@ -323,25 +556,41 @@ export const ModalReportePDF: React.FC<Props> = ({
           <div className="sm:col-span-5">
             <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
               <Users size={13} className="text-[#123E8F]" />
-              Mensajero:
+              Mensajero a liquidar:
             </label>
             <div className="relative">
               <select
                 id="select-reporte-mensajero"
                 value={usuarioSeleccionado}
-                onChange={(e) => setUsuarioSeleccionado(e.target.value)}
-                className="w-full appearance-none px-3 py-2 pr-8 text-xs sm:text-sm font-semibold text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white"
+                onChange={(e) => {
+                  const u = e.target.value;
+                  setUsuarioSeleccionado(u);
+                  onSeleccionarMensajero?.(u);
+                }}
+                className="w-full appearance-none px-3 py-2 pr-8 text-xs sm:text-sm font-semibold text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white cursor-pointer"
               >
-                {mensajeros.map((m) => {
-                  const label = m.nombres
-                    ? `${m.nombres} ${m.apellidos || ""} (@${m.usuario})`
-                    : `@${m.usuario}`;
-                  return (
-                    <option key={m.usuario} value={m.usuario}>
-                      {label}
+                {listaMensajeros.length === 0 ? (
+                  <option value={usuarioSeleccionado || ""}>
+                    {usuarioSeleccionado ? `@${usuarioSeleccionado}` : "Cargando mensajeros..."}
+                  </option>
+                ) : (
+                  listaMensajeros.map((m) => {
+                    const label = m.nombres
+                      ? `${m.nombres} ${m.apellidos || ""} (@${m.usuario})`
+                      : `@${m.usuario}`;
+                    return (
+                      <option key={m.usuario} value={m.usuario}>
+                        {label}
+                      </option>
+                    );
+                  })
+                )}
+                {usuarioSeleccionado &&
+                  !listaMensajeros.some((m) => m.usuario === usuarioSeleccionado) && (
+                    <option value={usuarioSeleccionado}>
+                      @{usuarioSeleccionado}
                     </option>
-                  );
-                })}
+                  )}
               </select>
               <ChevronDown
                 size={16}
@@ -391,7 +640,7 @@ export const ModalReportePDF: React.FC<Props> = ({
                 className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border transition-colors ${
                   !fechaInicio && !fechaFin
                     ? "bg-[#123E8F] text-white border-[#123E8F]"
-                    : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200"
+                    : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200 cursor-pointer"
                 }`}
               >
                 Histórico completo
@@ -404,7 +653,7 @@ export const ModalReportePDF: React.FC<Props> = ({
                   setFechaInicio(hoy);
                   setFechaFin(hoy);
                 }}
-                className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200"
+                className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 cursor-pointer"
               >
                 Hoy
               </button>
@@ -420,7 +669,7 @@ export const ModalReportePDF: React.FC<Props> = ({
                   setFechaInicio(lunes.toISOString().split("T")[0]);
                   setFechaFin(d.toISOString().split("T")[0]);
                 }}
-                className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200"
+                className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 cursor-pointer"
               >
                 Esta semana
               </button>
@@ -434,13 +683,21 @@ export const ModalReportePDF: React.FC<Props> = ({
                   setFechaInicio(inicioMes.toISOString().split("T")[0]);
                   setFechaFin(finMes.toISOString().split("T")[0]);
                 }}
-                className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200"
+                className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200 cursor-pointer"
               >
                 Este mes
               </button>
             </div>
           </div>
         </div>
+
+        {/* Notificación de tarifa guardada */}
+        {mensajeTarifaGuardada && (
+          <div className="bg-emerald-50 text-emerald-800 text-xs px-4 py-2 border-b border-emerald-200 flex items-center gap-2">
+            <CheckCircle2 size={14} className="text-emerald-600" />
+            <span>{mensajeTarifaGuardada}</span>
+          </div>
+        )}
 
         {/* Vista previa en vivo del documento PDF */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-100">
@@ -484,7 +741,7 @@ export const ModalReportePDF: React.FC<Props> = ({
                     INFORME DE RENDIMIENTO & LIQUIDACIÓN
                   </div>
                   <div className="text-xs text-blue-200 mt-0.5">
-                    Fecha: {new Date().toLocaleDateString("es-CO")}
+                    Fecha de emisión: {new Date().toLocaleDateString("es-CO")}
                   </div>
                 </div>
               </div>
@@ -514,14 +771,14 @@ export const ModalReportePDF: React.FC<Props> = ({
                       : "Histórico completo"}
                   </div>
                   <div className="text-[11px] text-emerald-600 font-medium mt-1">
-                    ✓ Registros validados en plataforma
+                    ✓ Registros digitales auditados
                   </div>
                 </div>
               </div>
 
               {/* 4 Indicadores Clave en Cuadrícula */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-emerald-50/70 border-2 border-emerald-300">
+                <div className="p-3 rounded-xl bg-emerald-50 border-2 border-emerald-300">
                   <span className="text-[11px] font-black text-emerald-800 uppercase block">
                     Cantidad a Pagar
                   </span>
@@ -529,7 +786,7 @@ export const ModalReportePDF: React.FC<Props> = ({
                     {moneda(datosReporte.totalMonto)}
                   </span>
                   <span className="text-[10.5px] text-emerald-600 font-semibold">
-                    COP acumulado
+                    Total Liquidación COP
                   </span>
                 </div>
 
@@ -550,10 +807,10 @@ export const ModalReportePDF: React.FC<Props> = ({
                     Pedidos Entregados
                   </span>
                   <span className="text-xl font-bold font-['Space_Grotesk'] text-amber-700 mt-1 block">
-                    {datosReporte.totalEntregas}
+                    {datosReporte.totalEntregas} pedidos
                   </span>
                   <span className="text-[10.5px] text-amber-600">
-                    Despachos completados
+                    Domicilios completados
                   </span>
                 </div>
 
@@ -565,24 +822,60 @@ export const ModalReportePDF: React.FC<Props> = ({
                     {datosReporte.totalHoras.toFixed(1)} h
                   </span>
                   <span className="text-[10.5px] text-slate-500">
-                    {datosReporte.turnos.length} turnos
+                    {datosReporte.turnos.length} turnos registrados
                   </span>
                 </div>
               </div>
 
-              {/* Tabla 1: Resumen por Puntos Trabajados & Liquidación */}
+              {/* Barra interactiva para asignar tarifa rápida si algún punto está en $0 */}
+              {datosReporte.clientes.some((c) => c.tarifa === 0) && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 text-xs text-amber-900 font-medium">
+                    <AlertCircle size={16} className="text-amber-600 shrink-0" />
+                    <span>
+                      Hay puntos con tarifa en <strong>$0/h</strong>. Define la tarifa horaria para liquidar el dinero generado:
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] font-semibold text-amber-800">Aplicar tarifa:</span>
+                    {[5000, 6000, 7000, 8000, 10000].map((tar) => (
+                      <button
+                        key={tar}
+                        type="button"
+                        onClick={() => {
+                          datosReporte.clientes.forEach((c) => {
+                            if (c.tarifa === 0) {
+                              handleCambiarTarifaCliente(c.cliente, tar);
+                            }
+                          });
+                        }}
+                        className="px-2 py-1 text-xs font-bold rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 transition-colors shadow-2xs cursor-pointer"
+                      >
+                        {moneda(tar)}/h
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Tabla 1: Resumen por Puntos Trabajados & Liquidación con Tarifas Editables */}
               <div>
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide mb-2 flex items-center gap-1.5">
-                  <Building2 size={14} className="text-[#123E8F]" />
-                  1. Puntos en los que Trabajó, Pedidos Entregados y Liquidación
-                </h4>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+                    <Building2 size={14} className="text-[#123E8F]" />
+                    1. Puntos en los que Trabajó, Pedidos Entregados y Cantidad a Pagar
+                  </h4>
+                  <span className="text-[11px] text-slate-500 italic">
+                    Puedes ajustar la tarifa por hora de cada comercio directamente aquí
+                  </span>
+                </div>
                 <div className="border border-slate-200 rounded-xl overflow-hidden">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead className="bg-[#123E8F] text-white">
                       <tr>
                         <th className="py-2.5 px-3 font-semibold">Punto / Sede / Comercio</th>
                         <th className="py-2.5 px-3 font-semibold text-center">Pedidos Entregados</th>
-                        <th className="py-2.5 px-3 font-semibold text-center">Tarifa/Hora</th>
+                        <th className="py-2.5 px-3 font-semibold text-center">Tarifa / Hora</th>
                         <th className="py-2.5 px-3 font-semibold text-center">Horas</th>
                         <th className="py-2.5 px-3 font-semibold text-right">Cantidad a Pagar</th>
                       </tr>
@@ -604,7 +897,37 @@ export const ModalReportePDF: React.FC<Props> = ({
                             <td className="py-2.5 px-3 text-center font-bold text-amber-700">
                               {c.pedidosEntregados || 0} pedidos
                             </td>
-                            <td className="py-2.5 px-3 text-center text-slate-600">{moneda(c.tarifa)}/h</td>
+                            <td className="py-2.5 px-3 text-center">
+                              <div className="flex items-center justify-center gap-1">
+                                <span className="text-slate-500 font-bold">$</span>
+                                <input
+                                  type="number"
+                                  id={`input-tarifa-cliente-${i}`}
+                                  value={
+                                    tarifasEditadas[c.cliente] !== undefined
+                                      ? (tarifasEditadas[c.cliente] === 0 ? "" : tarifasEditadas[c.cliente])
+                                      : (c.tarifa === 0 ? "" : c.tarifa)
+                                  }
+                                  placeholder="0 (definir)"
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value) || 0;
+                                    handleCambiarTarifaCliente(c.cliente, val);
+                                  }}
+                                  className={`w-24 px-2 py-1 text-center font-bold text-xs rounded-lg border focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                                    c.tarifa === 0
+                                      ? "bg-amber-50 border-amber-300 text-amber-900 placeholder:text-amber-500"
+                                      : "bg-white border-slate-300 text-slate-800"
+                                  }`}
+                                  title="Escribe la tarifa por hora para liquidar a este mensajero"
+                                />
+                                <span className="text-[11px] text-slate-500 font-medium">/h</span>
+                              </div>
+                              {c.tarifa === 0 && (
+                                <span className="text-[9.5px] text-amber-700 font-bold block mt-0.5">
+                                  ⚠️ Escriba tarifa
+                                </span>
+                              )}
+                            </td>
                             <td className="py-2.5 px-3 text-center font-semibold text-slate-700">
                               {c.horas.toFixed(1)} h
                             </td>
@@ -624,7 +947,7 @@ export const ModalReportePDF: React.FC<Props> = ({
                           <td className="py-2.5 px-3 text-center text-amber-800">
                             {datosReporte.totalEntregas} pedidos
                           </td>
-                          <td className="py-2.5 px-3 text-center">-</td>
+                          <td className="py-2.5 px-3 text-center text-slate-500">-</td>
                           <td className="py-2.5 px-3 text-center">
                             {datosReporte.totalHoras.toFixed(1)} h
                           </td>
@@ -638,19 +961,19 @@ export const ModalReportePDF: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Muestra de Turnos Recientes */}
+              {/* 2. Historial Detallado de Turnos */}
               {datosReporte.turnos.length > 0 && (
                 <div>
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide mb-2 flex items-center gap-1.5">
                     <Clock size={14} className="text-[#123E8F]" />
-                    2. Detalle Cronológico de Turnos ({datosReporte.turnos.length} registrados)
+                    2. Registro Detallado de Turnos ({datosReporte.turnos.length} registrados)
                   </h4>
                   <div className="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead className="bg-slate-800 text-white sticky top-0">
                         <tr>
                           <th className="py-2 px-3 font-semibold">Fecha</th>
-                          <th className="py-2 px-3 font-semibold">Cliente</th>
+                          <th className="py-2 px-3 font-semibold">Cliente / Punto</th>
                           <th className="py-2 px-3 font-semibold">Horario</th>
                           <th className="py-2 px-3 font-semibold text-center">Duración</th>
                           <th className="py-2 px-3 font-semibold text-right">Subtotal</th>
@@ -669,6 +992,55 @@ export const ModalReportePDF: React.FC<Props> = ({
                             </td>
                             <td className="py-1.5 px-3 text-right font-semibold text-slate-700">
                               {moneda(t.subtotal)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* 3. Discriminación Completa de Domicilios / Entregas Realizadas */}
+              {datosReporte.entregas.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+                      <Package size={14} className="text-[#123E8F]" />
+                      3. Discriminación Detallada de Domicilios Realizados ({datosReporte.entregas.length} pedidos)
+                    </h4>
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      Tiempo promedio: <strong>{datosReporte.promedioMinPorEntrega} min</strong> por pedido
+                    </span>
+                  </div>
+                  <div className="border border-slate-200 rounded-xl overflow-hidden max-h-72 overflow-y-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-700 text-white sticky top-0">
+                        <tr>
+                          <th className="py-2 px-3 font-semibold text-center w-8">#</th>
+                          <th className="py-2 px-3 font-semibold">Fecha</th>
+                          <th className="py-2 px-3 font-semibold">Cliente / Comercio</th>
+                          <th className="py-2 px-3 font-semibold">Dirección / Destino</th>
+                          <th className="py-2 px-3 font-semibold text-center">Método Pago</th>
+                          <th className="py-2 px-3 font-semibold text-right">Tiempo</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {datosReporte.entregas.map((e, idx) => (
+                          <tr key={idx} className={idx % 2 === 0 ? "bg-white" : "bg-slate-50/70"}>
+                            <td className="py-1.5 px-3 text-center text-slate-400 font-mono text-[11px]">
+                              {idx + 1}
+                            </td>
+                            <td className="py-1.5 px-3 font-mono text-slate-700">{e.fecha}</td>
+                            <td className="py-1.5 px-3 font-medium text-slate-800">{e.cliente}</td>
+                            <td className="py-1.5 px-3 text-slate-700 font-normal">{e.destino}</td>
+                            <td className="py-1.5 px-3 text-center">
+                              <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase bg-slate-100 text-slate-700">
+                                {e.metodoPago}
+                              </span>
+                            </td>
+                            <td className="py-1.5 px-3 text-right font-semibold text-slate-700">
+                              {e.duracionMin} min
                             </td>
                           </tr>
                         ))}
@@ -699,7 +1071,7 @@ export const ModalReportePDF: React.FC<Props> = ({
         <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="text-xs text-slate-500 flex items-center gap-1.5">
             <CheckCircle2 size={15} className="text-emerald-600" />
-            <span>El PDF se genera en formato A4 con diseño corporativo oficial.</span>
+            <span>El PDF incluye la liquidación de dinero generado y la discriminación completa de todos los domicilios.</span>
           </div>
 
           <div className="flex items-center gap-2.5 w-full sm:w-auto">

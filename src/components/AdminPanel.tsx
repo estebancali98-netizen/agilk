@@ -57,6 +57,7 @@ import {
   TurnoActivoState,
 } from "../types";
 import { AdminDashboardCharts } from "./AdminDashboardCharts";
+import { AdminTopCouriersList } from "./AdminTopCouriersList";
 import { ModalReportePDF } from "./ModalReportePDF";
 import { AdminEntregasCalendario } from "./AdminEntregasCalendario";
 import { AdminActividadMonitoreo } from "./AdminActividadMonitoreo";
@@ -144,6 +145,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   // Estado del Modal de Reporte PDF y sub-vista de Dashboard unificado
   const [modalReporteAbierto, setModalReporteAbierto] = useState<boolean>(false);
   const [mensajeroReporteSeleccionado, setMensajeroReporteSeleccionado] = useState<string>("");
+  const [subtabDashboard, setSubtabDashboard] = useState<"ranking" | "graficas" | "ambos">("ambos");
 
   // Sistema de Notificaciones y Alertas de Horas Límites
   const [notificaciones, setNotificaciones] = useState<NotificacionItem[]>([]);
@@ -265,6 +267,8 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
       leerLista<string>("agilk-mensajeros"),
     ]);
 
+    setClientes(clientesObj || {});
+
     const fInicio = fechaDesde !== undefined ? fechaDesde : pagoFechaInicio;
     const fFin = fechaHasta !== undefined ? fechaHasta : pagoFechaFin;
 
@@ -272,9 +276,11 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     const finMs = fFin ? new Date(`${fFin}T23:59:59.999`).getTime() : Infinity;
 
     const lista: PagoUsuarioData[] = [];
+    const mensajerosItems: MensajeroItem[] = [];
 
     for (const u of usuarios) {
       const perfil = await leerPerfil(u);
+      mensajerosItems.push({ usuario: u, ...perfil });
       const [todosTurnos, todasEntregas] = await Promise.all([
         leerLista<TurnoRegistro>(`agilk-turnos:${u}`),
         leerLista<EntregaRegistro>(`agilk-entregas:${u}`),
@@ -283,7 +289,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
       // Filtrar turnos según rango de fechas en calendario si están configuradas
       const turnos = todosTurnos.filter((t) => {
         if (!fInicio && !fFin) return true;
-        const ts = t.inicio || t.fin || 0;
+        const ts = t.inicio || (t as any).inicioTs || (t.fecha ? new Date(`${t.fecha}T12:00:00`).getTime() : 0) || t.fin || 0;
         return ts >= inicioMs && ts <= finMs;
       });
 
@@ -330,9 +336,23 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
         const turnosDelCliente = turnosPorCliente[nomCliente] || [];
         const entregasDelCliente = entregasPorCliente[nomCliente] || [];
 
-        const minutosTotales = turnosDelCliente.reduce((acc, t) => acc + (t.duracionMin || 0), 0);
+        const minutosTotales = turnosDelCliente.reduce((acc, t) => {
+          const dur = t.duracionMin || (t.fin && t.inicio ? Math.max(1, Math.round((t.fin - t.inicio) / 60000)) : 0);
+          return acc + dur;
+        }, 0);
         const horas = minutosTotales / 60;
-        const tarifa = clientesObj[nomCliente]?.tarifaHora || 0;
+        
+        // Resolver tarifa de manera tolerante (exacta o case-insensitive)
+        let tarifa = clientesObj[nomCliente]?.tarifaHora || (clientesObj[nomCliente] as any)?.tarifa || (clientesObj[nomCliente] as any)?.valorHora || 0;
+        if (!tarifa) {
+          const norm = nomCliente.trim().toLowerCase();
+          for (const [k, v] of Object.entries(clientesObj)) {
+            if (k.trim().toLowerCase() === norm) {
+              tarifa = (v as any)?.tarifaHora || (v as any)?.tarifa || (v as any)?.valorHora || 0;
+              break;
+            }
+          }
+        }
         const monto = horas * tarifa;
 
         totalHoras += horas;
@@ -368,6 +388,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
     // Ordenar mensajeros por mayor monto
     lista.sort((a, b) => b.totalMonto - a.totalMonto);
 
+    setMensajeros(mensajerosItems);
     setPagosPorUsuario(lista);
     setCargando(false);
   }
@@ -400,6 +421,12 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
   async function cargarRendimiento() {
     await cargarDashboard();
   }
+
+  useEffect(() => {
+    // Carga inicial de usuarios y clientes para disponibilidad inmediata en todas las pestañas y modales
+    cargarUsuarios();
+    cargarClientes();
+  }, []);
 
   useEffect(() => {
     if (tab === "dashboard") cargarDashboard();
@@ -1229,20 +1256,79 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                     Liquidación: <strong className="text-emerald-600 font-bold">{moneda(dashboardData.totalMonto)}</strong>
                   </span>
                 </div>
+
+                {/* Selector de sub-vista dentro del Dashboard */}
+                <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    id="btn-subtab-ambos"
+                    onClick={() => setSubtabDashboard("ambos")}
+                    className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                      subtabDashboard === "ambos"
+                        ? "bg-[#123E8F] text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Vista Completa
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-subtab-ranking"
+                    onClick={() => setSubtabDashboard("ranking")}
+                    className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
+                      subtabDashboard === "ranking"
+                        ? "bg-amber-500 text-slate-950 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <span>🏆 Top Couriers</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-subtab-graficas"
+                    onClick={() => setSubtabDashboard("graficas")}
+                    className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1 ${
+                      subtabDashboard === "graficas"
+                        ? "bg-[#123E8F] text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <span>📊 Analítica Recharts</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* SECCIÓN TOP COURIERS RANKING */}
+            {(subtabDashboard === "ranking" || subtabDashboard === "ambos") && (
+              <div id="seccion-top-couriers-ranking" className="w-full">
+                <AdminTopCouriersList
+                  metrics={dashboardData}
+                  cargando={cargandoDashboard}
+                  onAbrirReporteMensajero={(u) => {
+                    setMensajeroReporteSeleccionado(u);
+                    setModalReporteAbierto(true);
+                  }}
+                  onVerCalendarioMensajero={(u) => {
+                    setTab("calendario");
+                  }}
+                />
               </div>
             )}
 
             {/* GRÁFICAS Y ANALÍTICA INTERACTIVA */}
-            <div id="seccion-graficas-dashboard" className="w-full">
-              <AdminDashboardCharts
-                metrics={dashboardData}
-                cargando={cargandoDashboard}
-                onRefresh={() => {
-                  setTick((t) => t + 1);
-                  cargarDashboard();
-                }}
-              />
-            </div>
+            {(subtabDashboard === "graficas" || subtabDashboard === "ambos") && (
+              <div id="seccion-graficas-dashboard" className="w-full">
+                <AdminDashboardCharts
+                  metrics={dashboardData}
+                  cargando={cargandoDashboard}
+                  onRefresh={() => {
+                    setTick((t) => t + 1);
+                    cargarDashboard();
+                  }}
+                />
+              </div>
+            )}
 
           </div>
         )}
@@ -2226,7 +2312,35 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
                 </div>
               </div>
 
-              <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  id="btn-reporte-pdf-general-pagos"
+                  onClick={() => {
+                    const primero = pagosPorUsuario[0]?.usuario || mensajeros[0]?.usuario || "";
+                    setMensajeroReporteSeleccionado(primero);
+                    setModalReporteAbierto(true);
+                  }}
+                  style={{
+                    background: "#EEF3FC",
+                    border: "1px solid #BFDBFE",
+                    color: "#123E8F",
+                    padding: "8px 14px",
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    transition: "all 0.15s ease",
+                  }}
+                  title="Generar e imprimir informe de liquidación en PDF"
+                >
+                  <FileText size={15} color="#123E8F" />
+                  <span>Generar Reporte PDF</span>
+                </button>
+
                 <button
                   type="button"
                   id="btn-exportar-todos-csv"
@@ -3810,6 +3924,7 @@ export function AdminPanel({ onLogout }: AdminPanelProps) {
           clientes={clientes}
           fechaInicioInicial={pagoFechaInicio}
           fechaFinInicial={pagoFechaFin}
+          onSeleccionarMensajero={(u) => setMensajeroReporteSeleccionado(u)}
         />
 
         {/* ======================================================== */}

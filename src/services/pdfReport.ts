@@ -325,14 +325,14 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
   }
 
   // -------------------------------------------------------------
-  // 5. TABLA: HISTORIAL DETALLADO DE TURNOS
+  // 5. TABLA: HISTORIAL DETALLADO DE TURNOS (COMPLETO)
   // -------------------------------------------------------------
   checkPageBreak(40);
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10);
   doc.setTextColor(...C_BLUE_DEEP);
-  doc.text("2. REGISTRO DETALLADO DE TURNOS", margin, y);
+  doc.text(`2. REGISTRO DETALLADO DE TURNOS (${datos.turnos.length} registrados)`, margin, y);
   y += 4;
 
   doc.setFillColor(...C_BLUE_DEEP);
@@ -342,7 +342,7 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
   doc.setFontSize(7.5);
   doc.setTextColor(255, 255, 255);
   doc.text("Fecha", margin + 4, y + 4.5);
-  doc.text("Cliente", margin + 36, y + 4.5);
+  doc.text("Cliente / Punto", margin + 36, y + 4.5);
   doc.text("Horario (Inicio - Fin)", margin + 85, y + 4.5);
   doc.text("Duración", margin + 130, y + 4.5);
   doc.text("Subtotal", pageWidth - margin - 4, y + 4.5, { align: "right" });
@@ -358,7 +358,7 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
     doc.text("No se registraron turnos en el período seleccionado", margin + 4, y + 4.8);
     y += 9;
   } else {
-    datos.turnos.slice(0, 35).forEach((t, idx) => {
+    datos.turnos.forEach((t, idx) => {
       checkPageBreak(6.5);
       const isEven = idx % 2 === 0;
       doc.setFillColor(isEven ? 255 : 249, isEven ? 255 : 250, isEven ? 255 : 251);
@@ -377,20 +377,11 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
 
       y += 6;
     });
-
-    if (datos.turnos.length > 35) {
-      checkPageBreak(6);
-      doc.setFont("helvetica", "italic");
-      doc.setFontSize(7);
-      doc.setTextColor(...C_MUTED);
-      doc.text(`... y ${datos.turnos.length - 35} turnos adicionales registrados en la plataforma.`, margin + 4, y + 4.5);
-      y += 6;
-    }
     y += 5;
   }
 
   // -------------------------------------------------------------
-  // 6. TABLA: HISTORIAL DE ENTREGAS REALIZADAS (SI EXISTEN)
+  // 6. TABLA: DISCRIMINACIÓN DETALLADA DE TODOS LOS DOMICILIOS
   // -------------------------------------------------------------
   if (datos.entregas.length > 0) {
     checkPageBreak(35);
@@ -398,23 +389,24 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10);
     doc.setTextColor(...C_BLUE_DEEP);
-    doc.text("3. MUESTRA DE ENTREGAS DESPACHADAS", margin, y);
+    doc.text(`3. DISCRIMINACIÓN DETALLADA DE DOMICILIOS REALIZADOS (${datos.entregas.length} pedidos)`, margin, y);
     y += 4;
 
     doc.setFillColor(71, 85, 105); // Slate
     doc.rect(margin, y, contentWidth, 6.5, "F");
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
+    doc.setFontSize(7);
     doc.setTextColor(255, 255, 255);
-    doc.text("Fecha", margin + 4, y + 4.5);
-    doc.text("Cliente", margin + 36, y + 4.5);
-    doc.text("Destino", margin + 80, y + 4.5);
-    doc.text("Pago", margin + 140, y + 4.5);
+    doc.text("#", margin + 2, y + 4.5);
+    doc.text("Fecha", margin + 8, y + 4.5);
+    doc.text("Cliente / Comercio", margin + 32, y + 4.5);
+    doc.text("Dirección / Destino", margin + 78, y + 4.5);
+    doc.text("Método Pago", margin + 140, y + 4.5);
     doc.text("Tiempo", pageWidth - margin - 4, y + 4.5, { align: "right" });
     y += 6.5;
 
-    datos.entregas.slice(0, 15).forEach((e, idx) => {
+    datos.entregas.forEach((e, idx) => {
       checkPageBreak(6);
       const isEven = idx % 2 === 0;
       doc.setFillColor(isEven ? 255 : 249, isEven ? 255 : 250, isEven ? 255 : 251);
@@ -425,25 +417,20 @@ export function generarDocumentoPDF(datos: DatosReporteMensajero): jsPDF {
       doc.setFontSize(7);
       doc.setTextColor(...C_INK);
 
-      doc.text(e.fecha || "-", margin + 4, y + 4.2);
-      doc.text(e.cliente || "Sin cliente", margin + 36, y + 4.2);
+      doc.text(String(idx + 1), margin + 2, y + 4.2);
+      doc.text(e.fecha || "-", margin + 8, y + 4.2);
       
-      const destinoTrunc = e.destino ? (e.destino.length > 32 ? e.destino.slice(0, 30) + "…" : e.destino) : "-";
-      doc.text(destinoTrunc, margin + 80, y + 4.2);
+      const cliTrunc = e.cliente ? (e.cliente.length > 22 ? e.cliente.slice(0, 20) + "…" : e.cliente) : "Directo";
+      doc.text(cliTrunc, margin + 32, y + 4.2);
+      
+      const destinoTrunc = e.destino ? (e.destino.length > 38 ? e.destino.slice(0, 36) + "…" : e.destino) : "-";
+      doc.text(destinoTrunc, margin + 78, y + 4.2);
       doc.text(e.metodoPago || "-", margin + 140, y + 4.2);
       doc.text(`${e.duracionMin || 0} min`, pageWidth - margin - 4, y + 4.2, { align: "right" });
 
       y += 6;
     });
 
-    if (datos.entregas.length > 15) {
-      checkPageBreak(6);
-      doc.setFont("helvetica", "italic");
-      doc.setFontSize(7);
-      doc.setTextColor(...C_MUTED);
-      doc.text(`... y ${datos.entregas.length - 15} entregas adicionales completadas.`, margin + 4, y + 4.5);
-      y += 6;
-    }
     y += 6;
   }
 
